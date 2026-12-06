@@ -1,6 +1,6 @@
 #include "build/config.h"
 
-#if defined(ENABLE_EMULATOR_NES) && FORCE_NOFRENDO == 0
+#ifdef ENABLE_EMULATOR_NES
 /* Copyright  (C) 2010-2020 The RetroArch team
  *
  * ---------------------------------------------------------------------------------------
@@ -219,7 +219,7 @@ int64_t memstream_seek(memstream_t *stream, int64_t offset, int whence)
          // Create a block aligned to lower WORK_BLOCK_SIZE bytes and fill it with FF so
          // unchanged bytes will not change values in flash.
          for (int i = 0; i < offset; i++) {
-            SaveFlashSaveData(((uint8_t *)((((uint32_t)stream->buf) + offset)&~WORK_BLOCK_SIZE) + i), &fill, 1);
+            SaveFlashSaveData(((uint8_t *)(uintptr_t)((((uintptr_t)stream->buf) + (uintptr_t)offset) & ~(uintptr_t)WORK_BLOCK_SIZE) + i), &fill, 1);
          }
       }
 

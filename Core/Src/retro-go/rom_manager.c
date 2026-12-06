@@ -10,44 +10,14 @@ unsigned ROM_DATA_LENGTH;
 const char *ROM_EXT = NULL;
 retro_emulator_file_t *ACTIVE_FILE = NULL;
 
-#include "gb_roms.c"
 #include "nes_roms.c"
 #include "nes_bios.c"
-#include "sms_roms.c"
-#include "gg_roms.c"
-#include "col_roms.c"
-#include "sg1000_roms.c"
-#include "pce_roms.c"
-#include "gw_roms.c"
-#include "msx_roms.c"
-#include "msx_bios.c"
-#include "wsv_roms.c"
-#include "md_roms.c"
-#include "a7800_roms.c"
-#include "amstrad_roms.c"
-#include "zelda3_roms.c"
-#include "smw_roms.c"
-#include "tama_roms.c"
+#include "cps1_roms.c"
 
 const rom_system_t *systems[] = {
     &nes_system,
     &nes_bios,
-    &gb_system,
-    &sms_system,
-    &gg_system,
-    &col_system,
-    &sg1000_system,
-    &pce_system,
-    &gw_system,
-    &msx_system,
-    &msx_bios,
-    &wsv_system,
-    &md_system,
-    &a7800_system,
-    &amstrad_system,
-    &zelda3_system,
-    &smw_system,
-    &tama_system,
+    &cps1_system,
 };
 
 const rom_manager_t rom_mgr = {

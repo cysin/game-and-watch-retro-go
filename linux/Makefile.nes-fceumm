@@ -313,7 +313,7 @@ C_INCLUDES =  \
 -I../Core/Inc/porting/nes_fceu \
 -I../fceumm-go/src/ \
 -I../fceumm-go/src/drivers/libretro/libretro-common/include \
--I../retro-go-stm32/components/odroid \
+-I../Core/Inc/odroid \
 -I./nes-fceumm
 
 
@@ -339,10 +339,10 @@ outDir:
 		touch build/mappers.h; \
 	fi
 
-$(BUILD_DIR)/%.o: %.c Makefile.nes | $(BUILD_DIR) 
+$(BUILD_DIR)/%.o: %.c Makefile.nes-fceumm | $(BUILD_DIR) 
 	$(CC) -c $(CFLAGS) $< -o $@
 
-$(BUILD_DIR)/$(TARGET).elf: $(OBJECTS) Makefile.nes
+$(BUILD_DIR)/$(TARGET).elf: $(OBJECTS) Makefile.nes-fceumm
 	$(CC) $(OBJECTS) $(LDFLAGS) -o $@
 	$(SZ) $@
 

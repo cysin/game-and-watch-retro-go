@@ -578,7 +578,6 @@ void SystemClock_Config(void)
   RCC_OscInitTypeDef RCC_OscInitStruct = {0};
   RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
   RCC_PeriphCLKInitTypeDef PeriphClkInitStruct = {0};
-  RCC_CRSInitTypeDef RCC_CRSInitStruct = {0};
 
   /** Supply configuration update enable
   */
@@ -631,14 +630,18 @@ void SystemClock_Config(void)
       RCC_OscInitStruct.PLL.PLLR = 2;
       oc_level = 0x20002; 
       break;
-    default: // No overclocking
+    default: // Stock 280 MHz (zero CPU overclock; 93.33 MHz OSPI via PLL1Q=6 unless EXTFLASH_SAFE_64MHZ=1)
       RCC_OscInitStruct.PLL.PLLM = 16;
       RCC_OscInitStruct.PLL.PLLN = 140;
       RCC_OscInitStruct.PLL.PLLP = 2;
+#if defined(EXTFLASH_SAFE_64MHZ) && (EXTFLASH_SAFE_64MHZ == 1)
       RCC_OscInitStruct.PLL.PLLQ = 2;
+#else
+      RCC_OscInitStruct.PLL.PLLQ = 6; // 560 MHz / 6 = 93.33 MHz OSPI (< 104 MHz Boost1 spec)
+#endif
       RCC_OscInitStruct.PLL.PLLR = 2;
       oc_level = 0; 
-      break; 
+      break;
   }
   RCC_OscInitStruct.PLL.PLLRGE = RCC_PLL1VCIRANGE_2;
   RCC_OscInitStruct.PLL.PLLVCOSEL = RCC_PLL1VCOWIDE;
@@ -687,10 +690,15 @@ void SystemClock_Config(void)
   PeriphClkInitStruct.PLL3.PLL3VCOSEL = RCC_PLL3VCOWIDE;
   PeriphClkInitStruct.PLL3.PLL3FRACN = 4096;
 
-  if (oc_level == 0)  //// No overclocking
+#if defined(EXTFLASH_SAFE_64MHZ) && (EXTFLASH_SAFE_64MHZ == 1)
+  if (oc_level == 0)
     PeriphClkInitStruct.OspiClockSelection = RCC_OSPICLKSOURCE_CLKP;
   else
     PeriphClkInitStruct.OspiClockSelection = RCC_OSPICLKSOURCE_PLL;
+#else
+  /* Always use PLL1Q for OSPI (93.33 MHz @ stock 280 MHz CPU, +45.8% XIP speed, 0% CPU OC) */
+  PeriphClkInitStruct.OspiClockSelection = RCC_OSPICLKSOURCE_PLL;
+#endif
   PeriphClkInitStruct.CkperClockSelection = RCC_CLKPSOURCE_HSI;
   PeriphClkInitStruct.Sai1ClockSelection = RCC_SAI1CLKSOURCE_PLL2;
   PeriphClkInitStruct.Spi123ClockSelection = RCC_SPI123CLKSOURCE_CLKP;
@@ -702,19 +710,85 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
-  /** Enable the SYSCFG APB clock
-  */
-  __HAL_RCC_CRS_CLK_ENABLE();
-  /** Configures CRS
-  */
-  RCC_CRSInitStruct.Prescaler = RCC_CRS_SYNC_DIV1;
-  RCC_CRSInitStruct.Source = RCC_CRS_SYNC_SOURCE_LSE;
-  RCC_CRSInitStruct.Polarity = RCC_CRS_SYNC_POLARITY_RISING;
-  RCC_CRSInitStruct.ReloadValue = __HAL_RCC_CRS_RELOADVALUE_CALCULATE(48000000,32768);
-  RCC_CRSInitStruct.ErrorLimitValue = 34;
-  RCC_CRSInitStruct.HSI48CalibrationValue = 32;
+  /* CRS / HSI48 intentionally omitted: Game & Watch has no USB peripheral (saves static power) */
+}
 
-  HAL_RCCEx_CRSConfig(&RCC_CRSInitStruct);
+void power_enter_emu_mode(void)
+{
+  /* Gate clocks of peripherals only needed in menu/CoverFlow */
+  __HAL_RCC_JPEG_CLK_DISABLE();
+  __HAL_RCC_DMA2D_CLK_DISABLE();
+}
+
+void power_set_fc_lowpower(bool enable)
+{
+  /* Only apply VOS1 224 MHz undervolt when running stock clock (oc_level == 0) */
+  if ((oc_level & 0xF) != 0)
+    return;
+
+  RCC_OscInitTypeDef RCC_OscInitStruct = {0};
+  RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
+  RCC_PeriphCLKInitTypeDef PeriphClkInitStruct = {0};
+
+  OSPI_DisableMemoryMappedMode();
+
+  /* Switch OSPI clock to HSI (64 MHz) and SYSCLK to HSI before reconfiguring PLL1 */
+  PeriphClkInitStruct.PeriphClockSelection = RCC_PERIPHCLK_OSPI;
+  PeriphClkInitStruct.OspiClockSelection = RCC_OSPICLKSOURCE_CLKP;
+  HAL_RCCEx_PeriphCLKConfig(&PeriphClkInitStruct);
+
+  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_SYSCLK;
+  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
+  HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_2);
+
+  if (!enable)
+  {
+    /* Raise core voltage back to VOS0 BEFORE ramping back up to 280 MHz */
+    __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE0);
+    while (!__HAL_PWR_GET_FLAG(PWR_FLAG_VOSRDY)) {}
+  }
+
+  /* Reconfigure PLL1: 224 MHz (VOS1 low-power) or 280 MHz (stock VOS0) */
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_NONE;
+  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
+  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
+  RCC_OscInitStruct.PLL.PLLM = 16;
+  RCC_OscInitStruct.PLL.PLLN = enable ? 112 : 140;
+  RCC_OscInitStruct.PLL.PLLP = 2;
+  RCC_OscInitStruct.PLL.PLLQ = enable ? 5 : 6; /* 89.6 MHz or 93.33 MHz OSPI */
+  RCC_OscInitStruct.PLL.PLLR = 2;
+  RCC_OscInitStruct.PLL.PLLRGE = RCC_PLL1VCIRANGE_2;
+  RCC_OscInitStruct.PLL.PLLVCOSEL = RCC_PLL1VCOWIDE;
+  RCC_OscInitStruct.PLL.PLLFRACN = 0;
+  if (HAL_RCC_OscConfig(&RCC_OscInitStruct) == HAL_OK)
+  {
+    if (enable)
+    {
+      /* Lower core voltage from VOS0 to VOS1 for ~25-35% lower dynamic/static power */
+      __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
+      while (!__HAL_PWR_GET_FLAG(PWR_FLAG_VOSRDY)) {}
+    }
+
+    RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_SYSCLK
+                                | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2
+                                | RCC_CLOCKTYPE_D3PCLK1 | RCC_CLOCKTYPE_D1PCLK1;
+    RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
+    RCC_ClkInitStruct.SYSCLKDivider = RCC_SYSCLK_DIV1;
+    RCC_ClkInitStruct.AHBCLKDivider = RCC_HCLK_DIV1;
+    RCC_ClkInitStruct.APB3CLKDivider = RCC_APB3_DIV2;
+    RCC_ClkInitStruct.APB1CLKDivider = RCC_APB1_DIV2;
+    RCC_ClkInitStruct.APB2CLKDivider = RCC_APB2_DIV2;
+    RCC_ClkInitStruct.APB4CLKDivider = RCC_APB4_DIV2;
+    HAL_RCC_ClockConfig(&RCC_ClkInitStruct, enable ? FLASH_LATENCY_5 : FLASH_LATENCY_6);
+
+#if !defined(EXTFLASH_SAFE_64MHZ) || (EXTFLASH_SAFE_64MHZ == 0)
+    PeriphClkInitStruct.PeriphClockSelection = RCC_PERIPHCLK_OSPI;
+    PeriphClkInitStruct.OspiClockSelection = RCC_OSPICLKSOURCE_PLL;
+    HAL_RCCEx_PeriphCLKConfig(&PeriphClkInitStruct);
+#endif
+  }
+
+  OSPI_EnableMemoryMappedMode();
 }
 
 /**

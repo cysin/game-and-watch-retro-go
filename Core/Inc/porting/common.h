@@ -16,6 +16,7 @@ void common_emu_frame_loop_reset(void);
 bool common_emu_frame_loop(void);
 void common_emu_input_loop(odroid_gamepad_state_t *joystick, odroid_dialog_choice_t *game_options, void_callback_t repaint);
 void common_emu_input_loop_handle_turbo(odroid_gamepad_state_t *joystick);
+bool common_turbo_is_active(void);
 void common_emu_sound_sync(bool use_nops);
 bool common_emu_sound_loop_is_muted();
 uint8_t common_emu_sound_get_volume();
@@ -78,18 +79,3 @@ void common_emu_clear_dwt_cycles(void);
  * Drawable stuff over current emulation.
  */
 void common_ingame_overlay(void);
-
-/**
- * Draw border screen for Zelda 3 when not full screen.
- */
-void draw_border_zelda3(pixel_t * fb);
-
-/**
- * Draw border screen for Super Mario World.
- */
-void draw_border_smw(pixel_t * fb);
-
-/**
- * In-place nearest neighbor upscaling for smw and zelda3.
- */
-void snes_upscale(pixel_t * fb);

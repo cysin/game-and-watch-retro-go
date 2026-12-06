@@ -2,20 +2,8 @@
 
 typedef enum {
     APPID_LAUNCHER = 0,
-    APPID_GB       = 1,
-    APPID_NES      = 2,
-    APPID_SMS      = 3,
-    APPID_PCE      = 4,
-    APPID_GW       = 5,
-    APPID_MSX      = 6,
-    APPID_WSV      = 7,
-    APPID_MD       = 8,
-    APPID_A7800    = 9,
-    APPID_AMSTRAD  = 10,
-    APPID_ZELDA3   = 11,
-    APPID_SMW      = 12,
-    APPID_TAMA     = 13,
+    APPID_NES      = 1,
+    APPID_CPS1     = 2,
 
     APPID_COUNT,
 } appid_t;
-

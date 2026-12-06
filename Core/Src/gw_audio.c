@@ -65,6 +65,12 @@ void audio_set_frequency(uint32_t frequency) {
         PeriphClkInitStruct.PLL2.PLL2N = 127;
         PeriphClkInitStruct.PLL2.PLL2P = 10;
         PeriphClkInitStruct.PLL2.PLL2FRACN = 66;
+    } else if (frequency == 24000) {
+        // MCLK = 8, target = 24000, realized = 24000, error = 0.00% (exact QSound / CPS1 rate)
+        PeriphClkInitStruct.PLL2.PLL2M = 25;
+        PeriphClkInitStruct.PLL2.PLL2N = 192;
+        PeriphClkInitStruct.PLL2.PLL2P = 10;
+        PeriphClkInitStruct.PLL2.PLL2FRACN = 0;
     } else if (frequency == 31200) {
         // MCLK = 8, target = 31200, realized = 31200, error = 0.00%
         PeriphClkInitStruct.PLL2.PLL2M = 14;

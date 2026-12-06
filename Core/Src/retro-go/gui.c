@@ -5,7 +5,6 @@
 #include <unistd.h>
 #include <assert.h>
 
-#include "lupng.h"
 #include "gui.h"
 #include "gw_lcd.h"
 #include "bitmaps.h"

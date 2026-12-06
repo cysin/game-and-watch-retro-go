@@ -36,6 +36,12 @@ int8_t odroid_settings_colors_get();
 void odroid_settings_colors_set(int8_t colors);
 int8_t odroid_settings_turbo_buttons_get();
 void odroid_settings_turbo_buttons_set(int8_t turbo_buttons);
+uint8_t odroid_settings_turbo_interval_get(void);
+void odroid_settings_turbo_interval_set(uint8_t interval);
+uint8_t odroid_settings_fc_gametime_mode_get(void);
+void odroid_settings_fc_gametime_mode_set(uint8_t mode);
+uint8_t odroid_settings_cps1_gametime_mode_get(void);
+void odroid_settings_cps1_gametime_mode_set(uint8_t mode);
 
 int8_t odroid_settings_font_get();
 void odroid_settings_font_set(int8_t font);

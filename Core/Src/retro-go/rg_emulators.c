@@ -12,27 +12,15 @@
 #include "rom_manager.h"
 #include "gw_lcd.h"
 #include "main.h"
-#include "main_gb.h"
-#include "main_nes.h"
 #include "main_nes_fceu.h"
-#include "main_smsplusgx.h"
-#include "main_pce.h"
-#include "main_msx.h"
-#include "main_gw.h"
-#include "main_wsv.h"
-#include "main_gwenesis.h"
-#include "main_a7800.h"
-#include "main_amstrad.h"
-#include "main_zelda3.h"
-#include "main_smw.h"
-#include "main_tama.h"
+#include "main_cps1.h"
 #include "rg_rtc.h"
 
 #if !defined(COVERFLOW)
 #define COVERFLOW 0
 #endif /* COVERFLOW */
-// Increase when adding new emulators
-#define MAX_EMULATORS 16
+// FC + CPS1 only
+#define MAX_EMULATORS 2
 static retro_emulator_t emulators[MAX_EMULATORS];
 static int emulators_count = 0;
 
@@ -474,198 +462,55 @@ void emulator_start(retro_emulator_file_t *file, bool load_state, bool start_pau
     // odroid_settings_RomFilePath_set(path);
     // odroid_settings_commit();
 
+    // Gate menu-only peripheral clocks (JPEG, DMA2D) for lower battery consumption in-game
+    power_enter_emu_mode();
+
     // Reinit AHB & ITC RAM memory allocation
     ahb_init();
     itc_init();
 
     // odroid_system_switch_app(((retro_emulator_t *)file->emulator)->partition);
     retro_emulator_t *emu = file_to_emu(file);
-    // TODO: Make this cleaner
-    if(strcmp(emu->system_name, "Nintendo Gameboy") == 0) {
-#ifdef ENABLE_EMULATOR_GB
-        memcpy(&__RAM_EMU_START__, &_OVERLAY_GB_LOAD_START, (size_t)&_OVERLAY_GB_SIZE);
-        memset(&_OVERLAY_GB_BSS_START, 0x0, (size_t)&_OVERLAY_GB_BSS_SIZE);
-        SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_GB_SIZE);
-        app_main_gb(load_state, start_paused, save_slot);
-#endif
-    } else if(strcmp(emu->system_name, "Nintendo Entertainment System") == 0) {
+    if (strcmp(emu->system_name, "Nintendo Entertainment System") == 0) {
 #ifdef ENABLE_EMULATOR_NES
-#if FORCE_NOFRENDO == 1
-        memcpy(&__RAM_EMU_START__, &_OVERLAY_NES_LOAD_START, (size_t)&_OVERLAY_NES_SIZE);
-        memset(&_OVERLAY_NES_BSS_START, 0x0, (size_t)&_OVERLAY_NES_BSS_SIZE);
-        SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_NES_SIZE);
-        app_main_nes(load_state, start_paused, save_slot);
-#else
         memcpy(&__RAM_EMU_START__, &_OVERLAY_NES_FCEU_LOAD_START, (size_t)&_OVERLAY_NES_FCEU_SIZE);
         memset(&_OVERLAY_NES_FCEU_BSS_START, 0x0, (size_t)&_OVERLAY_NES_FCEU_BSS_SIZE);
         SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_NES_FCEU_SIZE);
+        SCB_InvalidateICache();
+        __DSB();
+        __ISB();
         app_main_nes_fceu(load_state, start_paused, save_slot);
 #endif
+    } else if (strcmp(emu->system_name, "Capcom CPS-1") == 0) {
+#ifdef ENABLE_EMULATOR_CPS1
+        if ((size_t)&_OVERLAY_CPS1_ITCM_SIZE > 0) {
+            memcpy(__itcram_end__, &_OVERLAY_CPS1_ITCM_LOAD_START, (size_t)&_OVERLAY_CPS1_ITCM_SIZE);
+        }
+        memcpy(&__RAM_EMU_START__, &_OVERLAY_CPS1_LOAD_START, (size_t)&_OVERLAY_CPS1_SIZE);
+        memset(&_OVERLAY_CPS1_BSS_START, 0x0, (size_t)&_OVERLAY_CPS1_BSS_SIZE);
+        SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_CPS1_SIZE);
+        SCB_InvalidateICache();
+        __DSB();
+        __ISB();
+        app_main_cps1(load_state, start_paused, save_slot);
 #endif
-    } else if(strcmp(emu->system_name, "Sega Master System") == 0 ||
-              strcmp(emu->system_name, "Sega Game Gear") == 0     ||
-              strcmp(emu->system_name, "Sega SG-1000") == 0       ||
-              strcmp(emu->system_name, "Colecovision") == 0 ) {
-#if defined(ENABLE_EMULATOR_SMS) || defined(ENABLE_EMULATOR_GG) || defined(ENABLE_EMULATOR_COL) || defined(ENABLE_EMULATOR_SG1000)
-        memcpy(&__RAM_EMU_START__, &_OVERLAY_SMS_LOAD_START, (size_t)&_OVERLAY_SMS_SIZE);
-        memset(&_OVERLAY_SMS_BSS_START, 0x0, (size_t)&_OVERLAY_SMS_BSS_SIZE);
-        SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_SMS_SIZE);
-        if (! strcmp(emu->system_name, "Colecovision")) app_main_smsplusgx(load_state, start_paused, save_slot, SMSPLUSGX_ENGINE_COLECO);
-        else
-        if (! strcmp(emu->system_name, "Sega SG-1000")) app_main_smsplusgx(load_state, start_paused, save_slot, SMSPLUSGX_ENGINE_SG1000);
-        else                                            app_main_smsplusgx(load_state, start_paused, save_slot, SMSPLUSGX_ENGINE_OTHERS);
-#endif
-    } else if(strcmp(emu->system_name, "Game & Watch") == 0 ) {
-#ifdef ENABLE_EMULATOR_GW
-        memcpy(&__RAM_EMU_START__, &_OVERLAY_GW_LOAD_START, (size_t)&_OVERLAY_GW_SIZE);
-        memset(&_OVERLAY_GW_BSS_START, 0x0, (size_t)&_OVERLAY_GW_BSS_SIZE);
-        SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_GW_SIZE);
-        app_main_gw(load_state, save_slot);
-#endif
-    } else if(strcmp(emu->system_name, "PC Engine") == 0) {
-#ifdef ENABLE_EMULATOR_PCE
-      memcpy(&__RAM_EMU_START__, &_OVERLAY_PCE_LOAD_START, (size_t)&_OVERLAY_PCE_SIZE);
-      memset(&_OVERLAY_PCE_BSS_START, 0x0, (size_t)&_OVERLAY_PCE_BSS_SIZE);
-      SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_PCE_SIZE);
-      app_main_pce(load_state, start_paused, save_slot);
-#endif
-    } else if(strcmp(emu->system_name, "MSX") == 0) {
-#ifdef ENABLE_EMULATOR_MSX
-      memcpy(&__RAM_EMU_START__, &_OVERLAY_MSX_LOAD_START, (size_t)&_OVERLAY_MSX_SIZE);
-      memset(&_OVERLAY_MSX_BSS_START, 0x0, (size_t)&_OVERLAY_MSX_BSS_SIZE);
-      SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_MSX_SIZE);
-      app_main_msx(load_state, start_paused, save_slot);
-#endif
-    } else if(strcmp(emu->system_name, "Watara Supervision") == 0) {
-#ifdef ENABLE_EMULATOR_WSV
-      memcpy(&__RAM_EMU_START__, &_OVERLAY_WSV_LOAD_START, (size_t)&_OVERLAY_WSV_SIZE);
-      memset(&_OVERLAY_WSV_BSS_START, 0x0, (size_t)&_OVERLAY_WSV_BSS_SIZE);
-      SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_WSV_SIZE);
-      app_main_wsv(load_state, start_paused, save_slot);
-#endif
-    } else if(strcmp(emu->system_name, "Sega Genesis") == 0)  {
- #ifdef ENABLE_EMULATOR_MD
-      memcpy(&__RAM_EMU_START__, &_OVERLAY_MD_LOAD_START, (size_t)&_OVERLAY_MD_SIZE);
-      memset(&_OVERLAY_MD_BSS_START, 0x0, (size_t)&_OVERLAY_MD_BSS_SIZE);
-      SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_MD_SIZE);
-      app_main_gwenesis(load_state, start_paused, save_slot);
- #endif
-    } else if(strcmp(emu->system_name, "Atari 7800") == 0)  {
- #ifdef ENABLE_EMULATOR_A7800
-      memcpy(&__RAM_EMU_START__, &_OVERLAY_A7800_LOAD_START, (size_t)&_OVERLAY_A7800_SIZE);
-      memset(&_OVERLAY_A7800_BSS_START, 0x0, (size_t)&_OVERLAY_A7800_BSS_SIZE);
-      SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_A7800_SIZE);
-      app_main_a7800(load_state, start_paused, save_slot);
- #endif
-    } else if(strcmp(emu->system_name, "Amstrad CPC") == 0)  {
- #ifdef ENABLE_EMULATOR_AMSTRAD
-      memcpy(&__RAM_EMU_START__, &_OVERLAY_AMSTRAD_LOAD_START, (size_t)&_OVERLAY_AMSTRAD_SIZE);
-      memset(&_OVERLAY_AMSTRAD_BSS_START, 0x0, (size_t)&_OVERLAY_AMSTRAD_BSS_SIZE);
-      SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_AMSTRAD_SIZE);
-      app_main_amstrad(load_state, start_paused, save_slot);
-  #endif
-    } else if(strcmp(emu->system_name, "Zelda3") == 0)  {
- #ifdef ENABLE_HOMEBREW_ZELDA3
-      memcpy(&__RAM_EMU_START__, &_OVERLAY_ZELDA3_LOAD_START, (size_t)&_OVERLAY_ZELDA3_SIZE);
-      memset(&_OVERLAY_ZELDA3_BSS_START, 0x0, (size_t)&_OVERLAY_ZELDA3_BSS_SIZE);
-      SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_ZELDA3_SIZE);
-      app_main_zelda3(load_state, start_paused, save_slot);
-  #endif
-    } else if(strcmp(emu->system_name, "SMW") == 0)  {
- #ifdef ENABLE_HOMEBREW_SMW
-      memcpy(&__RAM_EMU_START__, &_OVERLAY_SMW_LOAD_START, (size_t)&_OVERLAY_SMW_SIZE);
-      memset(&_OVERLAY_SMW_BSS_START, 0x0, (size_t)&_OVERLAY_SMW_BSS_SIZE);
-      SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_SMW_SIZE);
-      app_main_smw(load_state, start_paused, save_slot);
-  #endif
-    } else if(strcmp(emu->system_name, "Tamagotchi") == 0)  {
- #ifdef ENABLE_EMULATOR_TAMA
-      memcpy(&__RAM_EMU_START__, &_OVERLAY_TAMA_LOAD_START, (size_t)&_OVERLAY_TAMA_SIZE);
-      memset(&_OVERLAY_TAMA_BSS_START, 0x0, (size_t)&_OVERLAY_TAMA_BSS_SIZE);
-      SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_TAMA_SIZE);
-      app_main_tama(load_state, start_paused, save_slot);
-  #endif
     }
-    
 }
 
 void emulators_init()
 {
-#if !( defined(ENABLE_EMULATOR_GB) || defined(ENABLE_EMULATOR_NES) || defined(ENABLE_EMULATOR_SMS) || defined(ENABLE_EMULATOR_GG) || defined(ENABLE_EMULATOR_COL) || defined(ENABLE_EMULATOR_SG1000) || defined(ENABLE_EMULATOR_PCE) || defined(ENABLE_EMULATOR_GW) || defined(ENABLE_EMULATOR_MSX) || defined(ENABLE_EMULATOR_WSV) || defined(ENABLE_EMULATOR_MD) || defined(ENABLE_EMULATOR_A7800) || defined(ENABLE_EMULATOR_AMSTRAD) || defined(ENABLE_HOMEBREW_ZELDA3) || defined(ENABLE_HOMEBREW_SMW) || defined(ENABLE_EMULATOR_TAMA))
-    // Add gameboy as a placeholder in case no emulator is built.
-    add_emulator("Nintendo Gameboy", "gb", "gb", "gnuboy-go", 0, &pad_gb, &header_gb);
-#endif
-
-
-#ifdef ENABLE_EMULATOR_GB
-    add_emulator("Nintendo Gameboy", "gb", "gb", "gnuboy-go", 0, &pad_gb, &header_gb);
-    // add_emulator("Nintendo Gameboy Color", "gbc", "gbc", "gnuboy-go", 0, logo_gbc, header_gbc);
+#if !( defined(ENABLE_EMULATOR_NES) || defined(ENABLE_EMULATOR_CPS1) )
+    // Add FC as placeholder if no ROMs are present
+    add_emulator("Nintendo Entertainment System", "nes", "nes", "fceumm-go", 16, &pad_nes, &header_nes);
 #endif
 
 #ifdef ENABLE_EMULATOR_NES
-    add_emulator("Nintendo Entertainment System", "nes", "nes", "nofrendo-go", 16, &pad_nes, &header_nes);
-#endif
-    
-#ifdef ENABLE_EMULATOR_GW
-    add_emulator("Game & Watch", "gw", "gw", "LCD-Game-Emulator", 0, &pad_gw, &header_gw);
+    add_emulator("Nintendo Entertainment System", "nes", "nes", "fceumm-go", 16, &pad_nes, &header_nes);
 #endif
 
-#ifdef ENABLE_EMULATOR_PCE
-    add_emulator("PC Engine", "pce", "pce", "pce-go", 0, &pad_pce, &header_pce);
+#ifdef ENABLE_EMULATOR_CPS1
+    add_emulator("Capcom CPS-1", "cps1", "cps1x", "cps1-tcm", 0, &pad_cps1, &header_cps1);
 #endif
-
-#ifdef ENABLE_EMULATOR_GG
-    add_emulator("Sega Game Gear", "gg", "gg", "smsplusgx-go", 0, &pad_gg, &header_gg);
-#endif
-
-#ifdef ENABLE_EMULATOR_SMS
-    add_emulator("Sega Master System", "sms", "sms", "smsplusgx-go", 0, &pad_sms, &header_sms);
-#endif
-
-#ifdef ENABLE_EMULATOR_MD
-    add_emulator("Sega Genesis", "md", "md", "GnWesis", 0, &pad_gen, &header_gen);
-#endif
-
-#ifdef ENABLE_EMULATOR_SG1000
-    add_emulator("Sega SG-1000", "sg", "sg", "smsplusgx-go", 0, &pad_sg1000, &header_sg1000);
-#endif
-
-#ifdef ENABLE_EMULATOR_COL
-    add_emulator("Colecovision", "col", "col", "smsplusgx-go", 0, &pad_col, &header_col);
-#endif
-
-#ifdef ENABLE_EMULATOR_MSX
-    add_emulator("MSX", "msx", "msx", "blueMSX", 0, &pad_msx, &header_msx);
-#endif
-
-#ifdef ENABLE_EMULATOR_WSV
-    add_emulator("Watara Supervision", "wsv", "wsv", "potator", 0, &pad_wsv, &header_wsv);
-#endif
-
-#ifdef ENABLE_EMULATOR_A7800
-    add_emulator("Atari 7800", "a7800", "a7800", "prosystem-go", 0, &pad_a7800, &header_a7800);
-#endif
-
-#ifdef ENABLE_EMULATOR_AMSTRAD
-    add_emulator("Amstrad CPC", "amstrad", "amstrad", "caprice32", 0, &pad_amstrad, &header_amstrad);
-#endif
-
-#ifdef ENABLE_HOMEBREW_ZELDA3
-    add_emulator("Zelda3", "zelda3", "zelda3", "zelda3", 0, &pad_snes, &header_zelda3);
-#endif
-
-#ifdef ENABLE_HOMEBREW_SMW
-    add_emulator("SMW", "smw", "smw", "smw", 0, &pad_snes, &header_smw);
-#endif
-
-#ifdef ENABLE_EMULATOR_TAMA
-    add_emulator("Tamagotchi", "tama", "b", "tamalib", 0, &pad_tama, &header_tama);
-#endif
-
-    // add_emulator("ColecoVision", "col", "col", "smsplusgx-go", 0, logo_col, header_col);
-    // add_emulator("PC Engine", "pce", "pce", "huexpress-go", 0, logo_pce, header_pce);
-    // add_emulator("Atari Lynx", "lnx", "lnx", "handy-go", 64, logo_lnx, header_lnx);
-    // add_emulator("Atari 2600", "a26", "a26", "stella-go", 0, logo_a26, header_a26);
 }
 
 bool emulator_is_file_valid(retro_emulator_file_t *file)

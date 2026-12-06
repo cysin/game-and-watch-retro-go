@@ -477,7 +477,7 @@ static void handle_options_menu()
         ODROID_DIALOG_CHOICE_SEPARATOR,
         {0, curr_lang->s_CPU_Overclock, ov_value, 1, &main_menu_cpu_oc_cb},
 #if INTFLASH_BANK == 2
-    //{9, curr_lang->s_Reboot, curr_lang->s_Original_system, 1, NULL},
+        {9, curr_lang->s_Reboot, (char *)curr_lang->s_Original_system, 1, NULL},
 #endif
         ODROID_DIALOG_CHOICE_LAST};
 #if INTFLASH_BANK == 2
@@ -705,6 +705,11 @@ void retro_loop()
         {
             gui_redraw();
         }
+        /* Pace main menu to VBlank with __WFI() to dramatically reduce menu battery drain */
+        if (gui.joystick.bitmask == 0)
+        {
+            lcd_wait_for_vblank();
+        }
     }
 }
 
@@ -777,10 +782,10 @@ void app_check_data_loop()
 #if DISABLE_SPLASH_SCREEN == 0
 void app_start_logo()
 {
-    const retro_logo_image* logos[] =   {&logo_nitendo, &logo_sega,     &logo_nitendo, &logo_sega,  &logo_nitendo, &logo_pce,    &logo_sega,  &logo_coleco, &logo_microsoft, &logo_watara, &logo_sega,  &logo_atari,   &logo_amstrad,   &logo_tama};
-    const retro_logo_image* headers[] = {&header_gb,    &header_sg1000, &header_nes,   &header_gg,  &header_gw,    &header_pce,  &header_sms, &header_col,  &header_msx,     &header_wsv,  &header_gen, &header_a7800, &header_amstrad, &header_tama};
+    const retro_logo_image* logos[] =   {&logo_nitendo, &logo_capcom};
+    const retro_logo_image* headers[] = {&header_nes,   &header_cps1};
     odroid_overlay_draw_fill_rect(0, 0, ODROID_SCREEN_WIDTH, ODROID_SCREEN_HEIGHT, curr_colors->bg_c);
-    for (int i = 0; i < 13; i++)
+    for (int i = 0; i < 2; i++)
     {
         odroid_overlay_draw_fill_rect(0, 0, ODROID_SCREEN_WIDTH, ODROID_SCREEN_HEIGHT, curr_colors->bg_c);
         odroid_overlay_draw_logo((ODROID_SCREEN_WIDTH - ((retro_logo_image *)(headers[i]))->width) / 2, 90, (retro_logo_image *)(headers[i]), curr_colors->sel_c);

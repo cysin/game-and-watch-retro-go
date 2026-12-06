@@ -3,12 +3,6 @@
 #include <odroid_overlay.h>
 
 #include <string.h>
-#include <nofrendo.h>
-#include <nes.h>
-#include <nes_input.h>
-#include <nes_state.h>
-#include <nes_input.h>
-#include <osd.h>
 #include "main.h"
 #include "bitmaps.h"
 #include "gw_buttons.h"
@@ -327,15 +321,53 @@ void common_emu_input_loop(odroid_gamepad_state_t *joystick, odroid_dialog_choic
     }
 }
 
+static uint32_t common_turbo_frame = 0;
+static bool     common_turbo_pulse = false;
+static bool     common_turbo_prev_held = false;
+
+bool common_turbo_is_active(void) {
+    return common_turbo_pulse;
+}
+
 void common_emu_input_loop_handle_turbo(odroid_gamepad_state_t *joystick) {
+    /*
+     * NJEMU-style frame-accurate autofire pulse generator (at 60 Hz).
+     * Every mode starts with >=2 consecutive ON frames and avoids period-2 lockstep,
+     * so 30 FPS games (e.g. Double Dragon II & III) NEVER drop A/B presses!
+     *   0 = 24Hz (Fast: 1,1,0,1,0 — 24 Hz on 60fps, 12 Hz on 30fps)
+     *   1 = 20Hz (2f on / 1f off)
+     *   2 = 15Hz (2f on / 2f off, default — 15 Hz on BOTH 60fps & 30fps)
+     *   3 = 10Hz (3f on / 3f off)
+     *   4 =  6Hz (5f on / 5f off)
+     */
+    static const uint8_t  period_tbl[5] = { 5, 3, 4, 6, 10 };
+    static const uint16_t mask_tbl[5]   = { 0x0Bu, 0x03u, 0x03u, 0x07u, 0x1Fu };
+    uint8_t idx = odroid_settings_turbo_interval_get();
+    if (idx > 4) idx = 2;
+
     uint8_t turbo_buttons = odroid_settings_turbo_buttons_get();
-    bool turbo_a = (joystick->values[ODROID_INPUT_A] && (turbo_buttons & 1));
-    bool turbo_b = (joystick->values[ODROID_INPUT_B] && (turbo_buttons & 2));
-    bool turbo_button = odroid_button_turbos();
-    if (turbo_a)
-        joystick->values[ODROID_INPUT_A] = turbo_button;
-    if (turbo_b)
-        joystick->values[ODROID_INPUT_B] = !turbo_button;
+    bool any_turbo_held =
+        (joystick->values[ODROID_INPUT_A] && (turbo_buttons & 1)) ||
+        (joystick->values[ODROID_INPUT_B] && (turbo_buttons & 2)) ||
+        joystick->values[ODROID_INPUT_START] ||
+        joystick->values[ODROID_INPUT_SELECT];
+
+    /* Reset phase on fresh press so taps & A+B combos fire immediately for >=2 frames */
+    if (any_turbo_held && !common_turbo_prev_held) {
+        common_turbo_frame = 0;
+    }
+    common_turbo_prev_held = any_turbo_held;
+
+    uint32_t phase = common_turbo_frame % period_tbl[idx];
+    common_turbo_pulse = ((mask_tbl[idx] >> phase) & 1u) != 0;
+    common_turbo_frame++;
+
+    if (joystick->values[ODROID_INPUT_A] && (turbo_buttons & 1)) {
+        joystick->values[ODROID_INPUT_A] = common_turbo_pulse ? 1 : 0;
+    }
+    if (joystick->values[ODROID_INPUT_B] && (turbo_buttons & 2)) {
+        joystick->values[ODROID_INPUT_B] = common_turbo_pulse ? 1 : 0;
+    }
 }
 
 __attribute__((optimize("unroll-loops"))) static void draw_multisync_status() {
@@ -717,77 +749,4 @@ void common_ingame_overlay(void) {
 static void set_ingame_overlay(ingame_overlay_t type){
     common_emu_state.overlay = type;
     common_emu_state.last_overlay_time = get_elapsed_time();
-}
-
-#define OVERLAY_COLOR_565 0xFFFF
-#define BORDER_COLOR_565 0x1082  // Dark Dark Gray
-
-#define BORDER_HEIGHT 240
-#define BORDER_WIDTH 32
-
-#define BORDER_Y_OFFSET (((GW_LCD_HEIGHT) - (BORDER_HEIGHT)) / 2)
-
-void draw_border_zelda3(pixel_t * fb){
-    uint32_t start, bit_index;
-    start = 0;
-    bit_index = 0;
-    for(uint16_t i=0; i < BORDER_HEIGHT; i++){
-        uint32_t offset = start + i * GW_LCD_WIDTH;
-        for(uint8_t j=0; j < BORDER_WIDTH; j++){
-            fb[offset + j] =
-                (IMG_BORDER_ZELDA3[bit_index >> 3] << (bit_index & 0x07)) & 0x80 ? BORDER_COLOR_565 : 0x0000;
-            bit_index++;
-        }
-    }
-    start = 32 + 256;
-    bit_index = 0;
-    for(uint16_t i=0; i < BORDER_HEIGHT; i++){
-        uint32_t offset = start + i * GW_LCD_WIDTH;
-        for(uint8_t j=0; j < BORDER_WIDTH; j++){
-            fb[offset + j] =
-                (IMG_BORDER_ZELDA3[bit_index >> 3] << (bit_index & 0x07)) & 0x80 ? BORDER_COLOR_565 : 0x0000;
-            bit_index++;
-        }
-    }
-
-}
-
-void draw_border_smw(pixel_t * fb){
-    uint32_t start, bit_index;
-    start = 0;
-    bit_index = 0;
-    for(uint16_t i=0; i < BORDER_HEIGHT; i++){
-        uint32_t offset = start + i * GW_LCD_WIDTH;
-        for(uint8_t j=0; j < BORDER_WIDTH; j++){
-            fb[offset + j] =
-                (IMG_BORDER_LEFT_SMW[bit_index >> 3] << (bit_index & 0x07)) & 0x80 ? BORDER_COLOR_565 : 0x0000;
-            bit_index++;
-        }
-    }
-    start = 32 + 256;
-    bit_index = 0;
-    for(uint16_t i=0; i < BORDER_HEIGHT; i++){
-        uint32_t offset = start + i * GW_LCD_WIDTH;
-        for(uint8_t j=0; j < BORDER_WIDTH; j++){
-            fb[offset + j] =
-                (IMG_BORDER_RIGHT_SMW[bit_index >> 3] << (bit_index & 0x07)) & 0x80 ? BORDER_COLOR_565 : 0x0000;
-            bit_index++;
-        }
-    }
-}
-
-void snes_upscale(pixel_t * fb) {
-  const int x_ratio = 52428; // Precomputed (256 << 16) / 320
-  const int y_ratio = 61166; // Precomputed (224 << 16) / 240
-
-  for (int y = 240 - 1; y >= 0; --y) {
-    int src_y = (y * y_ratio) >> 16; // Compute source row
-    uint16_t* dest_row = fb + y * 320; // Destination row pointer
-    const uint16_t* src_row = fb + src_y * 320; // Source row pointer
-
-    for (int x = 320 - 1; x >= 0; --x) {
-      int src_x = (x * x_ratio) >> 16; // Compute source column
-      dest_row[x] = src_row[src_x];
-    }
-  }
 }

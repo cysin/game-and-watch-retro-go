@@ -1,6 +1,6 @@
 #include "build/config.h"
 
-#if defined(ENABLE_EMULATOR_NES) && FORCE_NOFRENDO == 0
+#ifdef ENABLE_EMULATOR_NES
 
 #include <string.h>
 #include <ctype.h>
@@ -10,12 +10,11 @@
 #include "common.h"
 #include "rom_manager.h"
 #include "rg_i18n.h"
-#include "lz4_depack.h"
 #include <assert.h>
-#include  "miniz.h"
 #include "lzma.h"
 #include "appid.h"
 #include "fceu.h"
+#include "cheat.h"
 #include "fceu-state.h"
 #include "fceu-cart.h"
 #include "fds.h"
@@ -42,10 +41,14 @@ static char crop_overscan_h_text[5];
 static char next_disk_text[32];
 static char eject_insert_text[32];
 static char overclocking_text[32];
+static char fc_lowpower_text[12];
+static char fc_hud_text[8];
 static uint8_t palette_index = 0;
 static uint8_t overclocking_type = 0;
 static uint8_t allow_swap_disk = 0;
 static bool disable_sprite_limit = false;
+static bool fc_lowpower_mode = false;
+static bool fc_perf_hud = false;
 
 uint8_t *UNIFchrrama = 0;
 
@@ -549,13 +552,24 @@ static void nesInputUpdate(odroid_gamepad_state_t *joystick)
     if (joystick->values[ODROID_INPUT_B]) {
         input_buf |= JOY_B;
     }
-    // Game button on G&W
-    if (joystick->values[ODROID_INPUT_START]) {
-        input_buf |= JOY_START;
-    }
-    // Time button on G&W
-    if (joystick->values[ODROID_INPUT_SELECT]) {
-        input_buf |= JOY_SELECT;
+    // Game / Time buttons on Zelda G&W:
+    //   mode 1 (default): Dedicated Famicom Turbo-A / Turbo-B hold buttons!
+    //   mode 0          : Classic Start / Select mirror
+    if (odroid_settings_fc_gametime_mode_get() != 0) {
+        bool pulse = common_turbo_is_active();
+        if (joystick->values[ODROID_INPUT_START] && pulse) {
+            input_buf |= JOY_A;
+        }
+        if (joystick->values[ODROID_INPUT_SELECT] && pulse) {
+            input_buf |= JOY_B;
+        }
+    } else {
+        if (joystick->values[ODROID_INPUT_START]) {
+            input_buf |= JOY_START;
+        }
+        if (joystick->values[ODROID_INPUT_SELECT]) {
+            input_buf |= JOY_SELECT;
+        }
     }
     // Start button on Zelda G&W
     if (joystick->values[ODROID_INPUT_X]) {
@@ -891,6 +905,27 @@ static bool crop_overscan_v_cb(odroid_dialog_choice_t *option, odroid_dialog_eve
     return event == ODROID_DIALOG_ENTER;
 }
 
+static bool fc_lowpower_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+{
+    (void)repeat;
+    if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_PREV) {
+        fc_lowpower_mode = !fc_lowpower_mode;
+        power_set_fc_lowpower(fc_lowpower_mode);
+    }
+    strcpy(option->value, fc_lowpower_mode ? "224MHz" : "280MHz");
+    return event == ODROID_DIALOG_ENTER;
+}
+
+static bool fc_hud_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+{
+    (void)repeat;
+    if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_PREV) {
+        fc_perf_hud = !fc_perf_hud;
+    }
+    strcpy(option->value, fc_perf_hud ? "On" : "Off");
+    return event == ODROID_DIALOG_ENTER;
+}
+
 static bool crop_overscan_h_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
 {
     if ((event == ODROID_DIALOG_NEXT) || (event == ODROID_DIALOG_PREV)) {
@@ -1020,6 +1055,20 @@ void apply_cheat_code(const char *cheatcode) {
         codepart = strtok(NULL,"+,;._ ");
     }
 }
+
+void update_cheats_nes_fceu(void) {
+    FCEU_FlushGameCheats();
+    if (ACTIVE_FILE != NULL) {
+        for (int i = 0; i < MAX_CHEAT_CODES && i < ACTIVE_FILE->cheat_count; i++) {
+            if (odroid_settings_ActiveGameGenieCodes_is_enabled(ACTIVE_FILE->id, i)) {
+                apply_cheat_code(ACTIVE_FILE->cheat_codes[i]);
+            }
+        }
+    }
+    FCEU_PowerCheats();
+}
+#else
+void update_cheats_nes_fceu(void) {}
 #endif
 
 int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
@@ -1108,16 +1157,20 @@ int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slo
     }
 
 #if CHEAT_CODES == 1
-    for(int i=0; i<MAX_CHEAT_CODES && i<ACTIVE_FILE->cheat_count; i++) {
-        if (odroid_settings_ActiveGameGenieCodes_is_enabled(ACTIVE_FILE->id, i)) {
-            apply_cheat_code(ACTIVE_FILE->cheat_codes[i]);
-        }
-    }
+    update_cheats_nes_fceu();
 #endif
 
     void _blit()
     {
         blit(nes_framebuffer, lcd_get_active_buffer());
+        if (fc_perf_hud) {
+            char hud[40];
+            uint32_t tot = cpumon_stats.busy_ms + cpumon_stats.sleep_ms;
+            uint32_t wfi = tot ? (cpumon_stats.sleep_ms * 100u) / tot : 0u;
+            snprintf(hud, sizeof(hud), "FC %s WFI:%lu%%",
+                     fc_lowpower_mode ? "224M" : "280M", (unsigned long)wfi);
+            odroid_overlay_draw_text(4, 0, 140, hud, C_GW_YELLOW, C_BLACK);
+        }
     }
 
     while(1) {
@@ -1129,6 +1182,8 @@ int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slo
             {302, curr_lang->s_Crop_Horizontal_Overscan,crop_overscan_h_text,1,&crop_overscan_h_cb},
             {302, curr_lang->s_Disable_Sprite_Limit,sprite_limit_text,1,&sprite_limit_cb},
             {302, curr_lang->s_NES_CPU_OC,overclocking_text,1,&overclocking_cb},
+            {303, "Power Mode", fc_lowpower_text, 1, &fc_lowpower_cb},
+            {304, "Perf HUD", fc_hud_text, 1, &fc_hud_cb},
             {302, curr_lang->s_NES_Eject_Insert_FDS,eject_insert_text,GameInfo->type == GIT_FDS ? 1 : -1,&fds_eject_cb},
             {302, curr_lang->s_NES_Swap_Side_FDS,next_disk_text,allow_swap_disk ? 1 : -1,&fds_side_swap_cb},
             ODROID_DIALOG_CHOICE_LAST

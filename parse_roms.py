@@ -79,31 +79,13 @@ const rom_system_t {name} EMU_DATA = {{
 """
 
 SAVE_SIZES = {
-    "nes": 24 * 1024, # only when using nofrendo, elseway it's given by nesmapper script
-    "sms": 60 * 1024,
-    "gg": 60 * 1024,
-    "col": 60 * 1024,
-    "sg": 60 * 1024,
-    "pce": 76 * 1024,
-    "msx": 272 * 1024,
-    "gw": 4 * 1024,
-    "wsv": 28 * 1024,
-    "md": 144 * 1024,
-    "a7800": 36 * 1024,
-    "amstrad": 132 * 1024,
-    "zelda3": 272 * 1024,
-    "smw": 264 * 1024,
-    "tama": 8 * 1024,
+    "nes": 24 * 1024,  # fallback; overridden by fceumm-go/nesmapper.py
+    "cps1": 32 * 1024,  # LZSS4K+RLE v3 compressed savestate (~8-16 KB typical; 2-3x safety margin)
 }
 
 
 # TODO: Find a better way to find this before building
-MAX_COMPRESSED_NES_SIZE = 0x00080010 #512kB + 16 bytes header
-MAX_COMPRESSED_PCE_SIZE = 0x00049000
-MAX_COMPRESSED_WSV_SIZE = 0x00080000
-MAX_COMPRESSED_SG_COL_SIZE = 60 * 1024
-MAX_COMPRESSED_A7800_SIZE = 131200
-MAX_COMPRESSED_MSX_SIZE = 136*1024
+MAX_COMPRESSED_NES_SIZE = 0x00080010  # 512kB + 16 bytes header
 
 """
 All ``compress_*`` functions must be decorated ``@COMPRESSIONS`` and have the
@@ -154,8 +136,8 @@ def compress_lzma(data, level=None):
         filters=[
             {
                 "id": lzma.FILTER_LZMA1,
-                "preset": 6,
-                "dict_size": 16 * 1024,
+                "preset": 9 | lzma.PRESET_EXTREME,
+                "dict_size": 128 * 1024,
             }
         ],
     )
@@ -394,129 +376,32 @@ class ROM:
         return codes_and_descs
 
     def get_cheat_codes(self):
-        # Get game genie code file path
-        gg_path = Path(self.path.parent, self.filename + ".ggcodes")
-
-        if os.path.exists(gg_path):
-            codes_and_descs = []
-            for line in gg_path.read_text().splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                parts = line.split(',', 1)
-                code = parts[0]
-                desc = None
-                if len(parts)>1:
-                    desc = parts[1]
-
-                # Remove whitespace
-                code = "".join(code.split())
-                # Remove empty lines
-                if code == "":
-                    continue
-                # Capitalize letters
-                code = code.upper()
-
-                # Shorten description
-                if desc is not None:
-                    desc = desc[:40]
-                    desc = desc.replace('\\', r'\\\\')
-                    desc = desc.replace('"', r'\"')
-                    desc = desc.strip()
-
-                codes_and_descs.append((code, desc))
-
-            if len(codes_and_descs) > MAX_CHEAT_CODES:
-                print(
-                    f"INFO: {self.name} has more than {MAX_CHEAT_CODES} cheat codes. Truncating..."
-                )
-                codes_and_descs = codes_and_descs[:MAX_CHEAT_CODES]
-
-            return codes_and_descs
-
-        pceplus = Path(self.path.parent, self.filename + ".pceplus")
-        if os.path.exists(pceplus):
-            return self.get_rom_patchs()
-
-        mfc_path = Path(self.path.parent, self.filename + ".mcf")
-        if os.path.exists(mfc_path):
-            codes_and_descs = []
-            for line in mfc_path.read_text(encoding="cp1252").splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                # Check if it's a comment
-                if line[0] == '!':
-                    continue
-                parts = line.split(',', 4)
-                if len(parts) == 5:
-                    length = 1
-                    if int(parts[2]) > 0xff:
-                        length = 2
-                    elif int(parts[2]) > 0xffff:
-                        length = 4
-                    code = parts[1]+','+parts[2]+','+str(length)
-                    desc = None
-                    if len(parts)>4:
-                        desc = parts[4]
-
-                    # Remove whitespace
-                    code = "".join(code.split())
-                    # Remove empty lines
-                    if code == "":
+        # Support .cht (unified FC/CPS1 cheat list) and .ggcodes (legacy NES)
+        for suffix in (".cht", ".ggcodes"):
+            gg_path = Path(self.path.parent, self.filename + suffix)
+            if os.path.exists(gg_path):
+                codes_and_descs = []
+                for line in gg_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                    line = line.strip()
+                    if not line or line.startswith("#") or line.startswith(";"):
                         continue
-                    # Capitalize letters
-                    code = code.upper()
-
-                    # Shorten description
-                    if desc is not None:
-                        desc = desc[:40]
-                        desc = desc.replace('\\', r'\\\\')
-                        desc = desc.replace('"', r'\"')
-                        desc = desc.strip()
-
-                    codes_and_descs.append((code, desc))
-                elif len(parts) == 1:
-                    parts = line.split(':', 4)
-                    if int(parts[2]) == 0:
-                        length = 1
-                    elif int(parts[2]) == 1:
-                        length = 2
-                    elif int(parts[2]) == 2:
-                        length = 4
-
-                    code = str(int(parts[0], base=16))+','+str(int(parts[1], base=16))+','+str(length)
-                    desc = None
-                    if len(parts)>4:
-                        desc = parts[4]
-
-                    # Remove whitespace
-                    code = "".join(code.split())
-                    # Remove empty lines
-                    if code == "":
+                    parts = line.split(',', 1)
+                    code = "".join(parts[0].split()).upper()
+                    if not code:
                         continue
-                    # Capitalize letters
-                    code = code.upper()
-
-                    # Shorten description
-                    if desc is not None:
-                        desc = desc[:40]
-                        desc = desc.replace('\\', r'\\\\')
-                        desc = desc.replace('"', r'\"')
-                        desc = desc.strip()
-
+                    desc = None
+                    if len(parts) > 1:
+                        desc = parts[1][:40].replace('\\', r'\\\\').replace('"', r'\"').strip()
                     codes_and_descs.append((code, desc))
 
+                if len(codes_and_descs) > MAX_CHEAT_CODES:
+                    print(
+                        f"INFO: {self.name} has more than {MAX_CHEAT_CODES} cheat codes. Truncating..."
+                    )
+                    codes_and_descs = codes_and_descs[:MAX_CHEAT_CODES]
 
-            if len(codes_and_descs) > MAX_CHEAT_CODES:
-                print(
-                    f"INFO: {self.name} has more than {MAX_CHEAT_CODES} cheat codes. Truncating..."
-                )
-                codes_and_descs = codes_and_descs[:MAX_CHEAT_CODES]
+                return codes_and_descs
 
-            return codes_and_descs
-
-        # No cheat file found
         return []
 
     @property
@@ -1101,9 +986,7 @@ class ROMParser:
             for i, rom in enumerate(roms):
                 if not (rom.publish):
                     continue
-                if folder == "gb":
-                    save_size = self.get_gameboy_save_size(rom.path)
-                elif folder == "nes" and args.nofrendo == 0:
+                if folder == "nes":
                     save_size = self.get_nes_save_size(rom.path)
 
                 # Aligned
@@ -1187,69 +1070,34 @@ class ROMParser:
         else :
             romdef = {}
 
-        romdef.setdefault('gb', {})
         romdef.setdefault('nes', {})
         romdef.setdefault('nes_bios', {})
-        romdef.setdefault('sms', {})
-        romdef.setdefault('gg', {})
-        romdef.setdefault('col', {})
-        romdef.setdefault('sg', {})
-        romdef.setdefault('pce', {})
-        romdef.setdefault('gw', {})
-        romdef.setdefault('md', {})
-        romdef.setdefault('msx', {})
-        romdef.setdefault('msx_bios', {})
-        romdef.setdefault('wsv', {})
-        romdef.setdefault('a7800', {})
-        romdef.setdefault('amstrad', {})
-        romdef.setdefault('zelda3', {
-            'zelda3': {'embed': '0'},
-            'zelda3_de': {'publish': '0'},
-            'zelda3_fr': {'publish': '0'},
-            'zelda3_fr-c': {'publish': '0'},
-            'zelda3_en': {'publish': '0'},
-            'zelda3_es': {'publish': '0'},
-            'zelda3_pl': {'publish': '0'},
-            'zelda3_pt': {'publish': '0'},
-            'zelda3_nl': {'publish': '0'},
-            'zelda3_sv': {'publish': '0'},
-        })
-        romdef.setdefault('smw', {'smw': {'embed': '0'}})
-        romdef.setdefault('tama', {})
+        romdef.setdefault('cps1', {})
 
-        system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/gb_roms.c",
-            "Nintendo Gameboy",
-            "gb_system",
-            "gb",
-            ["gb", "gbc"],
-            "SAVE_GB_",
-            romdef["gb"],
-            None,
-            current_id,
-            args.compress,
-            args.compress_gb_speed,
-        )
-        total_save_size += save_size
-        total_rom_size += rom_size
-        total_img_size += img_size
-        build_config += "#define ENABLE_EMULATOR_GB\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
+        # Auto-pack any raw CPS1 .zip files in roms/cps1/ if cps1_pack is built
+        cps1_packer = Path("tools/cps1_packer/cps1_pack")
+        cps1_dir = Path("roms/cps1")
+        if cps1_dir.exists() and cps1_packer.exists():
+            for zf in sorted(cps1_dir.glob("*.zip")):
+                out_cps1x = zf.with_suffix(".cps1x")
+                if not out_cps1x.exists() or zf.stat().st_mtime > out_cps1x.stat().st_mtime:
+                    print(f"[ CPS1-PACK ] {zf.name} -> {out_cps1x.name}")
+                    cmd = [str(cps1_packer), str(zf), str(out_cps1x), "--hd"]
+                    subprocess.check_call(cmd)
 
-        # Delete NES bios/mappers.h file to recreate it
+        # Delete NES mappers.h file to recreate it
         mappers_file = "build/mappers.h"
         if os.path.isfile(mappers_file):
             os.remove(mappers_file)
-        # Create empty file to prevent compilation crash
-        mappers = open(mappers_file, 'w')
-        mappers.close
+        with open(mappers_file, 'w') as mappers:
+            pass
 
         system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
             "Core/Src/retro-go/nes_roms.c",
             "Nintendo Entertainment System",
             "nes_system",
             "nes",
-            ["nes","fds","nsf"],
+            ["nes", "fds", "nsf"],
             "SAVE_NES_",
             romdef["nes"],
             "GG_NES_",
@@ -1260,7 +1108,8 @@ class ROMParser:
         total_rom_size += rom_size
         total_img_size += img_size
         build_config += "#define ENABLE_EMULATOR_NES\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
+        if system_save_size > larger_save_size:
+            larger_save_size = system_save_size
 
         # NES FDS bios (only parse if there are some NES games)
         if rom_size > 0:
@@ -1269,17 +1118,17 @@ class ROMParser:
                 "NES_BIOS",
                 "nes_bios",
                 "nes_bios",
-                ["rom","nes"],
+                ["rom", "nes"],
                 "SAVE_NESB_",
                 romdef["nes_bios"],
                 None,
-                current_id
+                current_id,
             )
             total_save_size += save_size
             total_rom_size += rom_size
             total_img_size += img_size
         else:
-            system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
+            self.generate_system(
                 "Core/Src/retro-go/nes_bios.c",
                 "NES_BIOS",
                 "nes_bios",
@@ -1288,333 +1137,27 @@ class ROMParser:
                 "SAVE_NESB_",
                 romdef["nes_bios"],
                 None,
-                current_id
+                current_id,
             )
 
+        # Capcom CPS-1 pre-converted XIP bundles (.cps1x)
         system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/sms_roms.c",
-            "Sega Master System",
-            "sms_system",
-            "sms",
-            ["sms"],
-            "SAVE_SMS_",
-            romdef["sms"],
-            None,
-            current_id,
-        )
-        if sega_larger_rom_size < larger_rom_size : sega_larger_rom_size = larger_rom_size
-
-        total_save_size += save_size
-        total_rom_size += rom_size
-        total_img_size += img_size
-        build_config += "#define ENABLE_EMULATOR_SMS\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
-
-        system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/gg_roms.c",
-            "Sega Game Gear",
-            "gg_system",
-            "gg",
-            ["gg"],
-            "SAVE_GG_",
-            romdef["gg"],
-            None,
-            current_id,
-        )
-        if sega_larger_rom_size < larger_rom_size : sega_larger_rom_size = larger_rom_size
-        total_save_size += save_size
-        total_rom_size += rom_size
-        total_img_size += img_size
-        build_config += "#define ENABLE_EMULATOR_GG\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
-
-        system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/md_roms.c",
-            "Sega Genesis",
-            "md_system",
-            "md",
-            ["md","gen","bin"],
-            "SAVE_MD_",
-            romdef["md"],
-            None,
-            current_id,
-        )
-        if sega_larger_rom_size < larger_rom_size : sega_larger_rom_size = larger_rom_size
-        total_save_size += save_size
-        total_rom_size += rom_size
-        total_img_size += img_size
-        build_config += "#define ENABLE_EMULATOR_MD\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
-
-        system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/col_roms.c",
-            "Colecovision",
-            "col_system",
-            "col",
-            ["col"],
-            "SAVE_COL_",
-            romdef["col"],
-            None,
+            "Core/Src/retro-go/cps1_roms.c",
+            "Capcom CPS-1",
+            "cps1_system",
+            "cps1",
+            ["cps1x"],
+            "SAVE_CPS1_",
+            romdef["cps1"],
+            "CHT_CPS1_",
             current_id,
         )
         total_save_size += save_size
         total_rom_size += rom_size
         total_img_size += img_size
-        build_config += "#define ENABLE_EMULATOR_COL\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
-
-        system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/sg1000_roms.c",
-            "Sega SG-1000",
-            "sg1000_system",
-            "sg",
-            ["sg"],
-            "SAVE_SG1000_",
-            romdef["sg"],
-            None,
-            current_id,
-        )
-        total_save_size += save_size
-        total_rom_size += rom_size
-        total_img_size += img_size
-        build_config += "#define ENABLE_EMULATOR_SG1000\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
-
-        system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/pce_roms.c",
-            "PC Engine",
-            "pce_system",
-            "pce",
-            ["pce"],
-            "SAVE_PCE_",
-            romdef["pce"],
-            "GG_PCE_",
-            current_id,
-            args.compress,
-        )
-
-        total_save_size += save_size
-        total_rom_size += rom_size
-        total_img_size += img_size
-        build_config += "#define ENABLE_EMULATOR_PCE\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
-
-        system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/gw_roms.c",
-            "Game & Watch",
-            "gw_system",
-            "gw",
-            ["gw"],
-            "SAVE_GW_",
-            romdef["gw"],
-            None,
-            current_id,
-        )
-        total_save_size += save_size
-        total_rom_size += rom_size
-        total_img_size += img_size
-        build_config += "#define ENABLE_EMULATOR_GW\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
-
-        system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/msx_roms.c",
-            "MSX",
-            "msx_system",
-            "msx",
-            ["rom","mx1","mx2","dsk"],
-            "SAVE_MSX_",
-            romdef["msx"],
-            "MCF_MSX_",
-            current_id,
-            args.compress
-        )
-        total_save_size += save_size
-        total_rom_size += rom_size
-        total_img_size += img_size
-        build_config += "#define ENABLE_EMULATOR_MSX\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
-
-        #MSX bios (only parse if there are some MSX games)
-        if rom_size > 0:
-            #Check that required bios files are here and patch files if needed
-            if parse_msx_bios_files():
-                system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-                    "Core/Src/retro-go/msx_bios.c",
-                    "MSX_BIOS",
-                    "msx_bios",
-                    "msx_bios",
-                    ["rom"],
-                    "SAVE_MSXB_",
-                    romdef["msx_bios"],
-                    None,
-                    current_id
-                )
-                total_save_size += save_size
-                total_rom_size += rom_size
-                total_img_size += img_size
-            else:
-                exit(-1)
-        else:
-            system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-                "Core/Src/retro-go/msx_bios.c",
-                "MSX_BIOS",
-                "msx_bios",
-                "msx_bios",
-                ["fakeToGenerateEmtyC"],
-                "SAVE_MSXB_",
-                romdef["msx_bios"],
-                None,
-                current_id
-            )
-
-        system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/wsv_roms.c",
-            "Watara Supervision",
-            "wsv_system",
-            "wsv",
-            ["bin","sv"],
-            "SAVE_WSV_",
-            romdef["wsv"],
-            None,
-            current_id,
-            args.compress
-        )
-        total_save_size += save_size
-        total_rom_size += rom_size
-        build_config += "#define ENABLE_EMULATOR_WSV\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
-
-        system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/a7800_roms.c",
-            "Atari 7800",
-            "a7800_system",
-            "a7800",
-            ["a78","bin"],
-            "SAVE_A7800_",
-            romdef["a7800"],
-            None,
-            current_id,
-            args.compress
-        )
-        total_save_size += save_size
-        total_rom_size += rom_size
-        build_config += "#define ENABLE_EMULATOR_A7800\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
-
-        system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/amstrad_roms.c",
-            "Amstrad CPC",
-            "amstrad_system",
-            "amstrad",
-            ["dsk"],
-            "SAVE_AMSTRAD_",
-            romdef["amstrad"],
-            None,
-            current_id,
-            args.compress
-        )
-        total_save_size += save_size
-        total_rom_size += rom_size
-        build_config += "#define ENABLE_EMULATOR_AMSTRAD\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
-
-        system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/zelda3_roms.c",
-            "Zelda3",
-            "zelda3_system",
-            "zelda3",
-            ["sfc"],
-            "SAVE_ZELDA3_",
-            romdef["zelda3"],
-            None,
-            current_id
-        )
-        total_save_size += save_size
-        total_rom_size += rom_size
-        build_config += "#define ENABLE_HOMEBREW_ZELDA3\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
-        if rom_size > 0:
-            self.write_if_changed(
-                "build/zelda3_extflash.ld",
-                """
-                . = ALIGN(4K);
-                __extflash_zelda3_start__ = .;
-                build/zelda3/ancilla.o (.text .text* .rodata .rodata*)
-                build/zelda3/attract.o (.text .text* .rodata .rodata*)
-                build/zelda3/audio.o (.text .text* .rodata .rodata*)
-                build/zelda3/dungeon.o (.text .text* .rodata .rodata*)
-                build/zelda3/ending.o (.text .text* .rodata .rodata*)
-                build/zelda3/misc.o (.text .text* .rodata .rodata*)
-                build/zelda3/overlord.o (.text .text* .rodata .rodata*)
-                build/zelda3/opus_decoder_amalgam.o (.text .text* .rodata .rodata*)
-                build/zelda3/util.o (.text .text* .rodata .rodata*)
-                build/zelda3/select_file.o (.text .text* .rodata .rodata*)
-                build/zelda3/tagalong.o (.text .text* .rodata .rodata*)
-                __extflash_zelda3_end__ = .;
-                """
-            )
-        else:
-            self.write_if_changed(
-                "build/zelda3_extflash.ld",""
-            )
-
-        system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/smw_roms.c",
-            "SMW",
-            "smw_system",
-            "smw",
-            ["sfc"],
-            "SAVE_SMW_",
-            romdef["smw"],
-            None,
-            current_id
-        )
-        total_save_size += save_size
-        total_rom_size += rom_size
-        build_config += "#define ENABLE_HOMEBREW_SMW\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
-        if rom_size > 0:
-            self.write_if_changed(
-                "build/smw_extflash.ld",
-                """
-                . = ALIGN(4K);
-                __extflash_smw_start__ = .;
-                build/smw/apu.o (.text .text* .rodata .rodata*)
-                build/smw/cart.o (.text .text* .rodata .rodata*)
-                build/smw/common_cpu_infra.o (.text .text* .rodata .rodata*)
-                build/smw/common_rtl.o (.text .text* .rodata .rodata*)
-                build/smw/config.o (.text .text* .rodata .rodata*)
-                build/smw/cpu.o (.text .text* .rodata .rodata*)
-                build/smw/lm.o (.text .text* .rodata .rodata*)
-                build/smw/smw_cpu_infra.o (.text .text* .rodata .rodata*)
-                build/smw/snes.o (.text .text* .rodata .rodata*)
-                build/smw/spc.o (.text .text* .rodata .rodata*)
-                build/smw/tracing.o (.text .text* .rodata .rodata*)
-                build/smw/util.o (.text .text* .rodata .rodata*)
-                __extflash_smw_end__ = .;
-                """
-            )
-        else:
-            self.write_if_changed(
-                "build/smw_extflash.ld",""
-            )
-
-        system_save_size, save_size, rom_size, img_size, current_id, larger_rom_size = self.generate_system(
-            "Core/Src/retro-go/tama_roms.c",
-            "Tamagotchi",
-            "tama_system",
-            "tama",
-            ["b"],
-            "SAVE_TAMA_",
-            romdef["tama"],
-            None,
-            current_id,
-        )
-        total_save_size += save_size
-        total_rom_size += rom_size
-        total_img_size += img_size
-        build_config += "#define ENABLE_EMULATOR_TAMA\n" if rom_size > 0 else ""
-        if system_save_size > larger_save_size : larger_save_size = system_save_size
+        build_config += "#define ENABLE_EMULATOR_CPS1\n" if rom_size > 0 else ""
+        if system_save_size > larger_save_size:
+            larger_save_size = system_save_size
 
         total_size = total_save_size + total_rom_size + total_img_size
         #total_size +=sega_larger_rom_size
@@ -1733,9 +1276,8 @@ if __name__ == "__main__":
     roms_path = Path("build/roms")
     roms_path.mkdir(mode=0o755, parents=True, exist_ok=True)
 
-    # Check for zip and 7z files. If found, tell user to extract and delete them.
-    zip_files = []
-    zip_files.extend(Path("roms").glob("*/*.zip"))
+    # Check for zip and 7z files (excluding roms/cps1/*.zip which cps1_pack converts automatically).
+    zip_files = [p for p in Path("roms").glob("*/*.zip") if p.parent.name != "cps1"]
     zip_files.extend(Path("roms").glob("*/*.7z"))
     if zip_files:
         print("\nzip and/or 7z rom files found. Please extract and delete them:")

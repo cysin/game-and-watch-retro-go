@@ -29,6 +29,7 @@ extern "C" {
 
 /* Includes ------------------------------------------------------------------*/
 #include "stm32h7xx_hal.h"
+#include <stdbool.h>
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -116,6 +117,8 @@ uint32_t uptime_get(void);
 /* USER CODE BEGIN EFP */
 
 void GW_EnterDeepSleep(void);
+void power_enter_emu_mode(void);
+void power_set_fc_lowpower(bool enable);
 uint32_t GW_GetBootButtons(void);
 void wdog_refresh(void);
 

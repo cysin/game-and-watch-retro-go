@@ -1,0 +1,41 @@
+CC      ?= gcc
+CFLAGS  ?= -O2 -Wall -Wextra -Wno-unused-label
+LDFLAGS ?= -lm
+
+ROOT    := ..
+TARGET  := build/cps1_host
+
+SRCS := \
+	cps1/main.c \
+	$(ROOT)/cps1_core/cpu/m68k_tcm/c68k.c \
+	$(ROOT)/cps1_core/cpu/cz80_lean/cz80.c \
+	$(ROOT)/cps1_core/sound/ym2151_mono.c \
+	$(ROOT)/cps1_core/sound/okim6295_mono.c \
+	$(ROOT)/cps1_core/sound/qsound_mono.c \
+	$(ROOT)/cps1_core/machine/cps1_eeprom.c \
+	$(ROOT)/cps1_core/machine/cps1_video.c \
+	$(ROOT)/cps1_core/machine/cps1_machine.c
+
+INCS := \
+	-I$(ROOT)/cps1_core \
+	-I$(ROOT)/cps1_core/cpu/m68k_tcm \
+	-I$(ROOT)/cps1_core/cpu/cz80_lean \
+	-I$(ROOT)/cps1_core/sound \
+	-I$(ROOT)/cps1_core/machine
+
+.PHONY: all test clean
+
+all: $(TARGET)
+
+$(TARGET): $(SRCS)
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(INCS) $(SRCS) -o $@ $(LDFLAGS)
+
+test: $(TARGET)
+	$(MAKE) -C $(ROOT)/tools/cps1_packer
+	$(ROOT)/tools/cps1_packer/cps1_pack --synthetic build/synth_t1.cps1x
+	$(ROOT)/tools/cps1_packer/cps1_pack --synthetic build/synth_t2.cps1x --tier2
+	./$(TARGET) build/synth_t1.cps1x --tier2 build/synth_t2.cps1x
+
+clean:
+	rm -rf build

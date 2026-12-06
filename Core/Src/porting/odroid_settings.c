@@ -6,11 +6,14 @@
 #include "main.h"
 #include "rg_i18n.h"
 #include "appid.h"
-#include "game_genie.h"
 #include "gui.h"
 
+#ifndef MAX_CHEAT_CODES
+#define MAX_CHEAT_CODES 32
+#endif
+
 #define CONFIG_MAGIC 0xcafef00d
-#define ODROID_APPID_COUNT 4
+#define ODROID_APPID_COUNT APPID_COUNT
 
 #if !defined  (COVERFLOW)
   #define COVERFLOW 0
@@ -60,6 +63,9 @@ typedef struct persistent_config {
     uint8_t theme;
     uint8_t colors;
     uint8_t turbo_buttons;
+    uint8_t turbo_interval;      /* 0=30Hz, 1=20Hz, 2=15Hz (default), 3=10Hz, 4=6Hz */
+    uint8_t fc_gametime_mode;    /* 0=Start/Select, 1=Turbo A/B Hold (Zelda default) */
+    uint8_t cps1_gametime_mode;  /* 0=Auto(B3/AB)+T-A, 1=AB+T-A, 2=B3+T-A, 3=Turbo A/B */
     uint8_t font;
     uint8_t lang;
     uint8_t startup_app;
@@ -84,7 +90,7 @@ typedef struct persistent_config {
 
 static const persistent_config_t persistent_config_default = {
     .magic = CONFIG_MAGIC,
-    .version = 7,
+    .version = 9,
 
     .backlight = ODROID_BACKLIGHT_LEVEL6,
     .start_action = ODROID_START_ACTION_RESUME,
@@ -93,6 +99,9 @@ static const persistent_config_t persistent_config_default = {
     .theme = 2, //use as theme index
     .colors = 0,
     .turbo_buttons = 0,
+    .turbo_interval = 2,      // 15Hz (2f on / 2f off, NJEMU default)
+    .fc_gametime_mode = 1,    // GAME/TIME = dedicated Famicom Turbo A/B Hold on Zelda
+    .cps1_gametime_mode = 0,  // GAME = Auto(Btn3 or A+B), TIME = Turbo A Hold
     .font = 0,
 #if CODEPAGE==12521
     .lang = 1,
@@ -127,21 +136,13 @@ static const persistent_config_t persistent_config_default = {
     .app = {
         {0}, // Launcher
         {
-            .region = 0,
-            .palette = 2,
-            .disp_scaling = ODROID_DISPLAY_SCALING_FULL,
-            .disp_filter = ODROID_DISPLAY_FILTER_SHARP,
-            .disp_overscan = 0,
-            .sprite_limit = 0,
-        }, // GB
-        {
             .disp_scaling = ODROID_DISPLAY_SCALING_CUSTOM,
             .disp_filter = ODROID_DISPLAY_FILTER_SHARP,
-        }, // NES
-        {0}, // SMS
-        {0}, // PCE
-        {0}, // GW
-        {0}, // MD Genesis
+        }, // NES (FC)
+        {
+            .disp_scaling = ODROID_DISPLAY_SCALING_FULL,
+            .disp_filter = ODROID_DISPLAY_FILTER_SHARP,
+        }, // CPS1
     },
 #if CHEAT_CODES == 1
     .rom = {{0}},
@@ -291,6 +292,43 @@ void odroid_settings_turbo_buttons_set(int8_t turbo_buttons)
     else if (turbo_buttons >= 3)
         turbo_buttons = 3;
     persistent_config_ram.turbo_buttons = turbo_buttons;
+}
+
+uint8_t odroid_settings_turbo_interval_get(void)
+{
+    if (persistent_config_ram.turbo_interval > 4)
+        persistent_config_ram.turbo_interval = 2;
+    return persistent_config_ram.turbo_interval;
+}
+
+void odroid_settings_turbo_interval_set(uint8_t interval)
+{
+    if (interval > 4) interval = 4;
+    persistent_config_ram.turbo_interval = interval;
+}
+
+uint8_t odroid_settings_fc_gametime_mode_get(void)
+{
+    if (persistent_config_ram.fc_gametime_mode > 1)
+        persistent_config_ram.fc_gametime_mode = 1;
+    return persistent_config_ram.fc_gametime_mode;
+}
+
+void odroid_settings_fc_gametime_mode_set(uint8_t mode)
+{
+    persistent_config_ram.fc_gametime_mode = (mode > 1) ? 1 : mode;
+}
+
+uint8_t odroid_settings_cps1_gametime_mode_get(void)
+{
+    if (persistent_config_ram.cps1_gametime_mode > 3)
+        persistent_config_ram.cps1_gametime_mode = 0;
+    return persistent_config_ram.cps1_gametime_mode;
+}
+
+void odroid_settings_cps1_gametime_mode_set(uint8_t mode)
+{
+    persistent_config_ram.cps1_gametime_mode = (mode > 3) ? 3 : mode;
 }
 
 

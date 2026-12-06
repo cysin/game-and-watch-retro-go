@@ -4,7 +4,7 @@
 # debug build?
 DEBUG ?= 1
 # optimization
-OPT ?= -Og
+OPT ?= -Os
 
 # Set to 0 to suppress dirty submodule warning
 CHECK_DIRTY_SUBMODULE ?= 1
@@ -23,9 +23,9 @@ ifneq ($(shell echo "$$(( $(EXTFLASH_OFFSET) % 4096 ))"), 0)
 $(error Invalid EXTFLASH_OFFSET, should be aligned to a 4KB sector)
 endif
 
-# Configure Game & Watch target device mario|zelda
+# Configure Game & Watch target device mario|zelda (default: zelda)
 ifneq ($(findstring flash,$(MAKECMDGOALS)),flash)
-	GNW_TARGET ?= mario
+	GNW_TARGET ?= zelda
 endif
 
 OFF_SAVESTATE = 0
@@ -48,18 +48,12 @@ endif
 # Disable system logos splash screen at startup
 DISABLE_SPLASH_SCREEN ?= 0
 
-# Default NES emulator is fceumm
-FORCE_NOFRENDO ?= 0 
-NOFRENDO_PARAM := --nofrendo=$(FORCE_NOFRENDO)
-
-# Configure external flash size by setting EXTFLASH_SIZE
+# Configure external flash size by setting EXTFLASH_SIZE_MB (default: 64MB upgraded Zelda)
 ifeq ($(LARGE_FLASH),1)
-	# 16MB
 	EXTFLASH_SIZE_MB ?= 16
 else
-	# 4MB for Zelda otherwise 1MB
 	ifeq ($(GNW_TARGET),zelda)
-		EXTFLASH_SIZE_MB ?= 4
+		EXTFLASH_SIZE_MB ?= 64
 	else
 		EXTFLASH_SIZE_MB ?= 1
 	endif
@@ -128,11 +122,14 @@ endif
 
 # Screenshot support allocates 150kB of external flash. Disabled by default.
 ENABLE_SCREENSHOT ?= 0
-# Set to 1 to add game genie support
-CHEAT_CODES ?= 0
+# Enable live cheat codes for FC & CPS1 by default
+CHEAT_CODES ?= 1
 ifeq ($(GAME_GENIE),1)
 	CHEAT_CODES = 1
 endif
+
+# Safe 64MHz OSPI fallback (default 0 = 93.33MHz OSPI @ stock 280MHz CPU)
+EXTFLASH_SAFE_64MHZ ?= 0
 
 # Compress supported ROMs by default. Set to 0 to disable.
 COMPRESS ?= lzma
@@ -242,11 +239,6 @@ CODEPAGE_PARAM := --codepage=$(ROMINFOCODE)
 
 
 #######################################
-# MSX
-#######################################
-MSX_USE_BANK_2 ?= 0
-
-#######################################
 # cover flow
 #######################################
 COVERFLOW ?= 0
@@ -260,7 +252,7 @@ JPG_QUALITY_PARAM := --jpg_quality=$(JPG_QUALITY)
 
 # Common C sources
 C_SOURCES +=  \
-retro-go-stm32/retro-go/main/gui.c \
+Core/Src/retro-go/gui.c \
 Core/Src/porting/gw_alloc.c \
 Core/Src/retro-go/rg_main.c \
 Core/Src/retro-go/rg_rtc.c \
@@ -424,7 +416,7 @@ C_DEFS +=  \
 -DINTFLASH_ADDRESS=$(INTFLASH_ADDRESS) \
 -DBIG_BANK=$(BIG_BANK) \
 -DEXTFLASH_SIZE=$(EXTFLASH_SIZE) \
--DMSX_USE_BANK_2=$(MSX_USE_BANK_2) \
+-DEXTFLASH_SAFE_64MHZ=$(EXTFLASH_SAFE_64MHZ) \
 -DOFF_SAVESTATE=$(OFF_SAVESTATE) \
 -DCODEPAGE=$(CODEPAGE) \
 -DUICODEPAGE=$(UICODEPAGE) \
@@ -444,26 +436,16 @@ C_DEFS +=  \
 -DUSE_HAL_DRIVER \
 -DSTM32H7B0xx \
 -DIS_LITTLE_ENDIAN \
--DMINIZ_NO_MALLOC \
--DMINIZ_NO_ZLIB_APIS \
 -DDEBUG_RG_ALLOC \
 -DSTATE_SAVING=$(STATE_SAVING) \
 -DENABLE_SCREENSHOT=$(ENABLE_SCREENSHOT) \
 -DGNW_TARGET_MARIO=$(GNW_TARGET_MARIO) \
 -DGNW_TARGET_ZELDA=$(GNW_TARGET_ZELDA) \
 -DCHEAT_CODES=$(CHEAT_CODES) \
--DFORCE_NOFRENDO=$(FORCE_NOFRENDO) \
 -DDISABLE_SPLASH_SCREEN=$(DISABLE_SPLASH_SCREEN) \
 -DTARGET_GNW \
 -DNO_EMBEDDED_SAMPLES \
 -D__LIBRETRO__ \
--DZ80_CUSTOM_CONFIGURATION \
--DMSX_NO_ZIP \
--DMSX_NO_FILESYSTEM \
--DMSX_NO_MALLOC \
--DMAX_VIDEO_WIDTH_320 \
--DPIXEL_WIDTH=8 \
--DMSX_NO_STEREO \
 -DFCEU_VERSION_NUMERIC=9813 \
 -DFCEU_LOW_RAM \
 -DFCEU_NO_MALLOC \
@@ -474,27 +456,15 @@ AS_INCLUDES +=
 # C includes
 C_INCLUDES +=  \
 -ICore/Inc \
+-ICore/Inc/odroid \
 -ICore/Inc/porting \
--ICore/Inc/porting/gb \
--ICore/Inc/porting/nes \
 -ICore/Inc/porting/nes_fceu \
--ICore/Inc/porting/smsplusgx \
--ICore/Inc/porting/pce \
--ICore/Inc/porting/msx \
--ICore/Inc/porting/wsv \
--ICore/Inc/porting/gw \
--ICore/Inc/porting/gwenesis \
--ICore/Inc/porting/a7800 \
--ICore/Inc/porting/amstrad \
--ICore/Inc/porting/zelda3 \
--ICore/Inc/porting/smw \
--ICore/Inc/porting/tama \
+-ICore/Inc/porting/cps1 \
 -ICore/Inc/retro-go \
 -IDrivers/STM32H7xx_HAL_Driver/Inc \
 -IDrivers/STM32H7xx_HAL_Driver/Inc/Legacy \
 -IDrivers/CMSIS/Device/ST/STM32H7xx/Include \
 -IDrivers/CMSIS/Include \
--Iretro-go-stm32/components/lupng \
 
 # Force include the configuration
 CFLAGS += $(CFLAGS_EXTRA) -include $(BUILD_DIR)/config.h
@@ -539,29 +509,17 @@ LIBDIR +=
 LDFLAGS += $(MCU) -specs=nano.specs -T$(LDSCRIPT) $(LIBDIR) $(LIBS) -Wl,-Map=$(BUILD_DIR)/$(TARGET).map,--cref -Wl,--gc-sections
 
 # default action: build all
-all: CheckTools CheckDirtySubmodules $(BUILD_DIR) $(BUILD_DIR)/$(TARGET).elf $(BUILD_DIR)/$(TARGET)_extflash.bin $(BUILD_DIR)/$(TARGET)_intflash.bin $(BUILD_DIR)/$(TARGET)_intflash2.bin
+all: CheckTools CheckDirtySubmodules $(BUILD_DIR) $(BUILD_DIR)/$(TARGET).elf $(BUILD_DIR)/$(TARGET)_extflash.bin $(BUILD_DIR)/$(TARGET)_intflash.bin
 
 #######################################
 # build the application
 #######################################
 # list of objects
 OBJECTS = $(addprefix $(BUILD_DIR)/core/,$(notdir $(C_SOURCES:.c=.o) $(SDK_C_SOURCES:.c=.o)))
-GNUBOY_OBJECTS = $(addprefix $(BUILD_DIR)/gnuboy/,$(notdir $(GNUBOY_C_SOURCES:.c=.o)))
-NES_OBJECTS = $(addprefix $(BUILD_DIR)/nes/,$(notdir $(NES_C_SOURCES:.c=.o)))
 NES_FCEU_OBJECTS = $(addprefix $(BUILD_DIR)/nes_fceu/,$(notdir $(NES_FCEU_C_SOURCES:.c=.o)))
-SMSPLUSGX_OBJECTS = $(addprefix $(BUILD_DIR)/smsplusgx/,$(notdir $(SMSPLUSGX_C_SOURCES:.c=.o)))
-PCE_OBJECTS = $(addprefix $(BUILD_DIR)/pce/,$(notdir $(PCE_C_SOURCES:.c=.o)))
-GW_OBJECTS = $(addprefix $(BUILD_DIR)/gw/,$(notdir $(GW_C_SOURCES:.c=.o)))
-MSX_OBJECTS = $(addprefix $(BUILD_DIR)/msx/,$(notdir $(MSX_C_SOURCES:.c=.o)))
-WSV_OBJECTS = $(addprefix $(BUILD_DIR)/wsv/,$(notdir $(WSV_C_SOURCES:.c=.o)))
-MD_OBJECTS = $(addprefix $(BUILD_DIR)/md/,$(notdir $(MD_C_SOURCES:.c=.o)))
-A7800_OBJECTS = $(addprefix $(BUILD_DIR)/a7800/,$(notdir $(A7800_C_SOURCES:.c=.o)))
-AMSTRAD_OBJECTS = $(addprefix $(BUILD_DIR)/amstrad/,$(notdir $(AMSTRAD_C_SOURCES:.c=.o)))
-ZELDA3_OBJECTS = $(addprefix $(BUILD_DIR)/zelda3/,$(notdir $(ZELDA3_C_SOURCES:.c=.o)))
-SMW_OBJECTS = $(addprefix $(BUILD_DIR)/smw/,$(notdir $(SMW_C_SOURCES:.c=.o)))
-TAMA_OBJECTS = $(addprefix $(BUILD_DIR)/tama/,$(notdir $(TAMA_C_SOURCES:.c=.o)))
+CPS1_OBJECTS = $(addprefix $(BUILD_DIR)/cps1/,$(notdir $(CPS1_C_SOURCES:.c=.o)))
 
-vpath %.c $(sort $(dir $(C_SOURCES) $(NES_C_SOURCES) $(NES_FCEU_C_SOURCES) $(GNUBOY_C_SOURCES) $(SMSPLUSGX_C_SOURCES) $(PCE_C_SOURCES) $(MSX_C_SOURCES) $(GW_C_SOURCES) $(WSV_C_SOURCES) $(MD_C_SOURCES) $(A7800_C_SOURCES) $(AMSTRAD_C_SOURCES) $(ZELDA3_C_SOURCES) $(SMW_C_SOURCES) $(TAMA_C_SOURCES) $(SDK_C_SOURCES)))
+vpath %.c $(sort $(dir $(C_SOURCES) $(NES_FCEU_C_SOURCES) $(CPS1_C_SOURCES) $(SDK_C_SOURCES)))
 # list of ASM program objects
 OBJECTS += $(addprefix $(BUILD_DIR)/,$(notdir $(SDK_ASM_SOURCES:.s=.o)))
 vpath %.s $(sort $(dir $(SDK_ASM_SOURCES)))
@@ -590,11 +548,11 @@ $(BUILD_DIR)/core/rg_main.o: Core/Inc/githash.h
 # Run parse_roms.py to generate information about the roms
 $(BUILD_DIR)/rom_files.txt: FORCE | $(BUILD_DIR)
 	$(V)$(ECHO) [ BASH ] Checking for updated roms
-	$(V)./scripts/update_rom_files.sh build/rom_files.txt roms/gb roms/nes roms/sms roms/gg roms/col roms/pce roms/sg roms/msx roms/gw roms/wsv roms/md roms/a7800 roms/amstrad roms/tama
+	$(V)./scripts/update_rom_files.sh build/rom_files.txt roms/nes roms/nes_bios roms/cps1
 
 $(BUILD_DIR)/roms.a: $(BUILD_DIR)/rom_files.txt parse_roms.py
 	$(V)$(ECHO) [ PYTHON3 ] $(notdir $<)
-	$(V)$(PYTHON3) parse_roms.py --flash-size $(EXTFLASH_SIZE) $(SAVE_PARAM) $(COMPRESS_PARAM) $(CODEPAGE_PARAM) $(COVERFLOW_PARAM) $(JPG_QUALITY_PARAM) $(NOFRENDO_PARAM) --off_saveflash=$(OFF_SAVESTATE)
+	$(V)$(PYTHON3) parse_roms.py --flash-size $$(($(EXTFLASH_SIZE) - $(EXTFLASH_OFFSET))) $(SAVE_PARAM) $(COMPRESS_PARAM) $(CODEPAGE_PARAM) $(COVERFLOW_PARAM) $(JPG_QUALITY_PARAM) --off_saveflash=$(OFF_SAVESTATE)
 
 $(BUILD_DIR)/config.h $(BUILD_DIR)/saveflash.ld $(BUILD_DIR)/cacheflash.ld $(BUILD_DIR)/offsaveflash.ld &: $(BUILD_DIR)/roms.a
 	$(V)/bin/sh -c true
@@ -658,247 +616,25 @@ $(BUILD_DIR)/%.o: %.s Makefile.common Makefile $(BUILD_DIR)/config.h | $(BUILD_D
 	$(V)$(ECHO) [ AS ] $(notdir $<)
 	$(V)$(AS) -c $(CFLAGS) $< -o $@
 
-$(BUILD_DIR)/$(TARGET).elf: $(OBJECTS) $(A7800_OBJECTS) $(NES_OBJECTS) $(NES_FCEU_OBJECTS) $(GNUBOY_OBJECTS) $(SMSPLUSGX_OBJECTS) $(PCE_OBJECTS) $(MSX_OBJECTS) $(GW_OBJECTS) $(WSV_OBJECTS) $(MD_OBJECTS) $(AMSTRAD_OBJECTS) $(ZELDA3_OBJECTS) $(SMW_OBJECTS) $(TAMA_OBJECTS) Makefile.common Makefile $(LDSCRIPT)
+$(BUILD_DIR)/$(TARGET).elf: $(OBJECTS) $(NES_FCEU_OBJECTS) $(CPS1_OBJECTS) Makefile.common Makefile $(LDSCRIPT)
 	$(V)$(ECHO) [ LD ] $(notdir $@)
-	$(V)$(CC) $(OBJECTS) $(A7800_OBJECTS) $(NES_OBJECTS) $(NES_FCEU_OBJECTS) $(GNUBOY_OBJECTS) $(SMSPLUSGX_OBJECTS) $(PCE_OBJECTS) $(MSX_OBJECTS) $(GW_OBJECTS) $(WSV_OBJECTS) $(MD_OBJECTS) $(AMSTRAD_OBJECTS) $(ZELDA3_OBJECTS) $(SMW_OBJECTS) $(TAMA_OBJECTS) $(LDFLAGS) -o $@
+	$(V)$(CC) $(OBJECTS) $(NES_FCEU_OBJECTS) $(CPS1_OBJECTS) $(LDFLAGS) -o $@
 	$(V)./scripts/extflash_size.sh $@
 
 $(BUILD_DIR)/core/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
 	$(V)$(ECHO) [ CC core ] $(notdir $<)
 	$(V)$(CC) -c $(CFLAGS) -Wa,-a,-ad,-alms=$(BUILD_DIR)/core/$(notdir $(<:.c=.lst)) $< -o $@
 
-$(BUILD_DIR)/nes/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
-	$(V)$(ECHO) [ CC nes ] $(notdir $<)
-	$(V)$(CC) -c $(CFLAGS) $(NES_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/nes/$(notdir $(<:.c=.lst)) $< -o $@
-
 $(BUILD_DIR)/nes_fceu/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
 	$(V)$(ECHO) [ CC nes-fceu ] $(notdir $<)
 	$(V)$(CC) -c $(CFLAGS) $(NES_FCEU_C_INCLUDES) -Wno-sequence-point -Wno-parentheses -Wa,-a,-ad,-alms=$(BUILD_DIR)/nes_fceu/$(notdir $(<:.c=.lst)) $< -o $@
 
-$(BUILD_DIR)/gnuboy/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
-	$(V)$(ECHO) [ CC gb ] $(notdir $<)
-	$(V)$(CC) -c $(CFLAGS) $(GNUBOY_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/gnuboy/$(notdir $(<:.c=.lst)) $< -o $@
-
-$(BUILD_DIR)/smsplusgx/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
-	$(V)$(ECHO) [ CC sms ] $(notdir $<)
-	$(V)$(CC) -c $(CFLAGS) $(SMSPLUSGX_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/smsplusgx/$(notdir $(<:.c=.lst)) $< -o $@
-
-$(BUILD_DIR)/pce/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
-	$(V)$(ECHO) [ CC pce ] $(notdir $<)
-	$(V)$(CC) -c $(CFLAGS) $(PCE_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/pce/$(notdir $(<:.c=.lst)) $< -o $@
-
-$(BUILD_DIR)/msx/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
-	$(V)$(ECHO) [ CC msx ] $(notdir $<)
-	$(V)$(CC) -c $(CFLAGS) $(MSX_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/msx/$(notdir $(<:.c=.lst)) $< -o $@
-
-$(BUILD_DIR)/gw/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
-	$(V)$(ECHO) [ CC gw ] $(notdir $<)
-	$(V)$(CC) -c $(CFLAGS) $(GW_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/gw/$(notdir $(<:.c=.lst)) $< -o $@
-
-$(BUILD_DIR)/wsv/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
-	$(V)$(ECHO) [ CC wsv ] $(notdir $<)
-	$(V)$(CC) -c $(CFLAGS) $(WSV_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/wsv/$(notdir $(<:.c=.lst)) $< -o $@
-
-$(BUILD_DIR)/md/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
-	$(V)$(ECHO) [ CC md ] $(notdir $<)
-	$(V)$(CC) -c $(CFLAGS) $(MD_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/md/$(notdir $(<:.c=.lst)) $< -o $@
-
-$(BUILD_DIR)/a7800/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
-	$(V)$(ECHO) [ CC a7800 ] $(notdir $<)
-	$(V)$(CC) -c $(CFLAGS) $(A7800_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/a7800/$(notdir $(<:.c=.lst)) $< -o $@
-
-$(BUILD_DIR)/amstrad/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
-	$(V)$(ECHO) [ CC amstrad CPC ] $(notdir $<)
-	$(V)$(CC) -c $(CFLAGS) $(AMSTRAD_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/amstrad/$(notdir $(<:.c=.lst)) $< -o $@
-
-$(BUILD_DIR)/tama/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
-	$(V)$(ECHO) [ CC tama ] $(notdir $<)
-	$(V)$(CC) -c $(CFLAGS) $(TAMA_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/tama/$(notdir $(<:.c=.lst)) $< -o $@
-
-# Zelda3 configuration
-
-# Limit to 30 fps for improved stability
-ZELDA3_LIMIT_30FPS ?= 1
-
-# Increase UI speed (item menu, etc.)
-ZELDA3_FASTER_UI ?= 1
-
-# Display battery indicator in item menu
-ZELDA3_BATTERY_INDICATOR ?= 1
-
-# Item switch on L/R. Also allows reordering of items in inventory by pressing Y+direction.
-# Hold X, L, or R inside of the item selection screen to assign items to those buttons.
-# If X is reassigned, Select opens the map. Push Select while paused to save or quit.
-# When L or R are assigned items, those buttons will no longer cycle items.
-ZELDA3_FEATURE_SWITCH_LR ?= 0
-# Allow turning while dashing
-ZELDA3_FEATURE_TURN_WHILE_DASHING ?= 0
-# Allow mirror to be used to warp to the Dark World
-ZELDA3_FEATURE_MIRROR_TO_DARK_WORLD ?= 0
-# Collect items (like hearts) with sword instead of having to touch them
-ZELDA3_FEATURE_COLLECT_ITEMS_WITH_SWORD ?= 0
-# Level 2-4 sword can be used to break pots
-ZELDA3_FEATURE_BREAK_POTS_WITH_SWORD ?= 0
-# Disable the low health beep
-ZELDA3_FEATURE_DISABLE_LOW_HEALTH_BEEP ?= 0
-# Avoid waiting too much at the start
-ZELDA3_FEATURE_SKIP_INTRO_ON_KEYPRESS ?= 1
-# Display max rupees/bombs/arrows with orange/yellow color
-ZELDA3_FEATURE_SHOW_MAX_ITEMS_IN_YELLOW ?= 0
-# Allows up to four bombs active at a time instead of two.
-ZELDA3_FEATURE_MORE_ACTIVE_BOMBS ?= 0
-# Can carry 9999 rupees instead of 999
-ZELDA3_FEATURE_CARRY_MORE_RUPEES ?= 0
-# Enable various zelda bug fixes
-ZELDA3_FEATURE_MISC_BUG_FIXES ?= 0
-# Allow bird travel to be cancelled by hitting the X key
-ZELDA3_FEATURE_CANCEL_BIRD_TRAVEL ?= 0
-# Enable some more advanced zelda bugfixes that change game behavior
-ZELDA3_FEATURE_GAME_CHANGING_BUG_FIXES ?= 0
-# Enable this to limit the ItemSwitchLR item cycling to the first 4 items.
-ZELDA3_FEATURE_SWITCH_LR_LIMIT ?= 0
-
-ZELDA3_FEATURES := 0
-ZELDA3_FEATURES := $(shell echo "$$(( $(ZELDA3_FEATURES) | $(ZELDA3_FEATURE_SWITCH_LR) << 1 ))")
-ZELDA3_FEATURES := $(shell echo "$$(( $(ZELDA3_FEATURES) | $(ZELDA3_FEATURE_TURN_WHILE_DASHING) << 2 ))")
-ZELDA3_FEATURES := $(shell echo "$$(( $(ZELDA3_FEATURES) | $(ZELDA3_FEATURE_MIRROR_TO_DARK_WORLD) << 3 ))")
-ZELDA3_FEATURES := $(shell echo "$$(( $(ZELDA3_FEATURES) | $(ZELDA3_FEATURE_COLLECT_ITEMS_WITH_SWORD) << 4 ))")
-ZELDA3_FEATURES := $(shell echo "$$(( $(ZELDA3_FEATURES) | $(ZELDA3_FEATURE_BREAK_POTS_WITH_SWORD) << 5 ))")
-ZELDA3_FEATURES := $(shell echo "$$(( $(ZELDA3_FEATURES) | $(ZELDA3_FEATURE_DISABLE_LOW_HEALTH_BEEP) << 6 ))")
-ZELDA3_FEATURES := $(shell echo "$$(( $(ZELDA3_FEATURES) | $(ZELDA3_FEATURE_SKIP_INTRO_ON_KEYPRESS) << 7 ))")
-ZELDA3_FEATURES := $(shell echo "$$(( $(ZELDA3_FEATURES) | $(ZELDA3_FEATURE_SHOW_MAX_ITEMS_IN_YELLOW) << 8 ))")
-ZELDA3_FEATURES := $(shell echo "$$(( $(ZELDA3_FEATURES) | $(ZELDA3_FEATURE_MORE_ACTIVE_BOMBS) << 9 ))")
-ZELDA3_FEATURES := $(shell echo "$$(( $(ZELDA3_FEATURES) | $(ZELDA3_FEATURE_CARRY_MORE_RUPEES) << 11 ))")
-ZELDA3_FEATURES := $(shell echo "$$(( $(ZELDA3_FEATURES) | $(ZELDA3_FEATURE_MISC_BUG_FIXES) << 12 ))")
-ZELDA3_FEATURES := $(shell echo "$$(( $(ZELDA3_FEATURES) | $(ZELDA3_FEATURE_CANCEL_BIRD_TRAVEL) << 13 ))")
-ZELDA3_FEATURES := $(shell echo "$$(( $(ZELDA3_FEATURES) | $(ZELDA3_FEATURE_GAME_CHANGING_BUG_FIXES) << 14 ))")
-ZELDA3_FEATURES := $(shell echo "$$(( $(ZELDA3_FEATURES) | $(ZELDA3_FEATURE_SWITCH_LR_LIMIT) << 15 ))")
-
-# Support multiple languages
-ZELDA3_LOCALIZED_ROM=$(wildcard roms/zelda3/zelda3_*.sfc)
-ifneq ("$(ZELDA3_LOCALIZED_ROM)","")
-ZELDA3_DIALOGUES_LANGUAGE="$(patsubst roms/zelda3/zelda3_%.sfc,%,$(ZELDA3_LOCALIZED_ROM))"
-else
-ZELDA3_DIALOGUES_LANGUAGE=us
-endif
-
-# C defines for zelda3
-C_DEFS_ZELDA3 =  \
--DHEADLESS \
--DLIMIT_30FPS=$(ZELDA3_LIMIT_30FPS) \
--DDIALOGUES_LANGUAGE=$(ZELDA3_DIALOGUES_LANGUAGE) \
--DFEATURES=$(ZELDA3_FEATURES) \
--DFASTER_UI=$(ZELDA3_FASTER_UI) \
--DBATTERY_INDICATOR=$(ZELDA3_BATTERY_INDICATOR) \
-
-# function used to generate prerequisite rules for zelda3 objects
-define zelda3_obj_prereq_gen
-$$(BUILD_DIR)/zelda3/$(patsubst %.c,%.o,$(notdir $1)): $1 Makefile.common Makefile $$(SDK_HEADERS) $$(BUILD_DIR)/config.h | $$(BUILD_DIR)
-	$$(V)$$(ECHO) [ CC zelda3 CPC ] $$(notdir $$<)
-	$$(V)$$(CC) -c $$(CFLAGS) $$(C_DEFS_ZELDA3) $$(ZELDA3_C_INCLUDES) -Wa,-a,-ad,-alms=$$(BUILD_DIR)/zelda3/$$(notdir $$(<:.c=.lst)) $$< -o $$@
-	$$(CP) --redefine-syms=zelda3_redefines $$@
-
-endef
-# note: the blank line above is intentional
-
-# generate all zelda3 object prerequisite rules
-$(eval $(foreach obj,$(ZELDA3_C_SOURCES),$(call zelda3_obj_prereq_gen,$(obj))))
-
-Core/Src/porting/zelda3/zelda_assets.c: scripts/zelda3/update_assets.py zelda3/tables/zelda3_assets.dat | $(BUILD_DIR)
-	$(PYTHON3) ./scripts/zelda3/update_assets.py
-
-ifneq ("$(ZELDA3_LOCALIZED_ROM)","")
-zelda3/tables/zelda3_assets.dat: roms/zelda3/zelda3.sfc $(ZELDA3_LOCALIZED_ROM) | $(BUILD_DIR)
-	$(ECHO) "Extracting dialogues from localized ROM: $<"
-	cd zelda3/tables; $(PYTHON3) restool.py --extract-dialogue -r ../../$(ZELDA3_LOCALIZED_ROM)
-	$(ECHO) "Extracting game resources"
-	cd zelda3/tables; $(PYTHON3) restool.py --extract-from-rom --languages=$(ZELDA3_DIALOGUES_LANGUAGE) -r ../../roms/zelda3/zelda3.sfc
-else
-zelda3/tables/zelda3_assets.dat: roms/zelda3/zelda3.sfc | $(BUILD_DIR)
-	$(ECHO) "Extracting game resources"
-	cd zelda3/tables; $(PYTHON3) restool.py --extract-from-rom -r ../../$<
-endif
-
-
-# SMW configuration
-
-# Limit to 30 fps for improved stability
-SMW_LIMIT_30FPS ?= 1
-
-# Controller bindings
-# A physical button (or combination of buttons) is assigned for each SNES controller button
-# Each nibble represents a physical button assignment
-# Order of assignments (SNES buttons) from most-significant to least-significant nibble: Select,Start,A,B,X,Y,L,R
-# Values for physical buttons mapping: GAME modifier (MSB) + 3-bits physical button index (0=A, 1=B, 2=Select, 3=Start, 4=Time)
-# A value of 0xf means no assignment
-
-# Binding "A" for zelda consoles: Use Reserve Item: TIME / Pause Game: GAME + TIME / Spin Jump: A / Regular Jump: B / Dash/Shoot: SELECT or START / Scroll Left: GAME + B / Scroll Right: GAME + A
-SMW_BINDINGS_ZELDA_A = 0x4c012398
-# Binding "B" for zelda consoles: Use Reserve Item: TIME / Pause Game: START / Spin Jump: SELECT / Regular Jump: A / Dash/Shoot: B / Scroll Left: GAME + B / Scroll Right: GAME + A
-SMW_BINDINGS_ZELDA_B = 0x43201198
-# Binding "A" for mario consoles: Use Reserve Item: GAME + A / Pause Game: GAME + TIME / Spin Jump: A / Regular Jump: B / Dash/Shoot: TIME / Scroll Left: Unassigned / Scroll Right: Unassigned
-SMW_BINDINGS_MARIO_A = 0x8c0144ff
-# Binding "B" for mario consoles: Use Reserve Item: TIME / Pause Game: GAME + TIME / Spin Jump: GAME + A / Regular Jump: A / Dash/Shoot: B / Scroll Left: Unassigned / Scroll Right: Unassigned
-SMW_BINDINGS_MARIO_B = 0x4c8011ff
-
-# Replace with the binding of your choice
-ifeq ($(GNW_TARGET_ZELDA),1)
-	SMW_CONTROLLER_BINDINGS = $(SMW_BINDINGS_ZELDA_B)
-else
-	SMW_CONTROLLER_BINDINGS = $(SMW_BINDINGS_MARIO_B)
-endif
-
-# Save to SRAM after each beaten level (instead of saving after castle is beaten).
-# SRAM save remains valid/compatible with emulators.
-SMW_FEATURE_SAVE_AFTER_EACH_BEATEN_LEVEL ?= 0
-
-SMW_FEATURES := 0
-SMW_FEATURES := $(shell echo "$$(( $(SMW_FEATURES) | $(SMW_FEATURE_SAVE_AFTER_EACH_BEATEN_LEVEL) << 0 ))")
-
-# C defines for smw
-C_DEFS_SMW =  \
--DHEADLESS \
--DLIMIT_30FPS=$(SMW_LIMIT_30FPS) \
--DCONTROLLER_BINDINGS=$(SMW_CONTROLLER_BINDINGS) \
--DFEATURES=$(SMW_FEATURES) \
-
-# function used to generate prerequisite rules for smw objects
-define smw_obj_prereq_gen
-$$(BUILD_DIR)/smw/$(patsubst %.c,%.o,$(notdir $1)): $1 Makefile.common Makefile $$(SDK_HEADERS) $$(BUILD_DIR)/config.h | $$(BUILD_DIR)
-	$$(V)$$(ECHO) [ CC smw CPC ] $$(notdir $$<)
-	$$(V)$$(CC) -c $$(CFLAGS) $$(C_DEFS_SMW) $$(SMW_C_INCLUDES) -Wa,-a,-ad,-alms=$$(BUILD_DIR)/smw/$$(notdir $$(<:.c=.lst)) $$< -o $$@
-	$$(CP) --redefine-syms=smw_redefines $$@
-
-endef
-# note: the blank line above is intentional
-
-# generate all smw object prerequisite rules
-$(eval $(foreach obj,$(SMW_C_SOURCES),$(call smw_obj_prereq_gen,$(obj))))
-
-Core/Src/porting/smw/smw_assets.c: scripts/smw/update_assets.py smw/smw_assets.dat | $(BUILD_DIR)
-	$(PYTHON3) ./scripts/smw/update_assets.py
-
-smw/smw_assets.dat: roms/smw/smw.sfc | $(BUILD_DIR)
-	cp $< smw/assets/smw.sfc
-	$(MAKE) -C smw smw_assets.dat
+$(BUILD_DIR)/cps1/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
+	$(V)$(ECHO) [ CC cps1 ] $(notdir $<)
+	$(V)$(CC) -c $(CFLAGS) -DTARGET_GNW -O3 -fomit-frame-pointer -Wno-unused-label $(CPS1_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/cps1/$(notdir $(<:.c=.lst)) $< -o $@
 
 $(BUILD_DIR):
-	$(V)mkdir $@
-	$(V)mkdir $@/core
-	$(V)mkdir $@/nes
-	$(V)mkdir $@/nes_fceu
-	$(V)mkdir $@/gnuboy
-	$(V)mkdir $@/smsplusgx
-	$(V)mkdir $@/pce
-	$(V)mkdir $@/msx
-	$(V)mkdir $@/gw
-	$(V)mkdir $@/wsv
-	$(V)mkdir $@/md
-	$(V)mkdir $@/a7800
-	$(V)mkdir $@/amstrad
-	$(V)mkdir $@/zelda3
-	$(V)mkdir $@/smw
-	$(V)mkdir $@/tama
+	$(V)mkdir -p $@ $@/core $@/nes_fceu $@/cps1
 
 #######################################
 # Flashing
@@ -1230,12 +966,6 @@ download_sdk: $(SDK_HEADERS) $(SDK_C_SOURCES) $(SDK_ASM_SOURCES)
 clean:
 	$(V)$(ECHO) [ RM ] $(BUILD_DIR)
 	$(V)-rm -fR $(BUILD_DIR)
-	$(V)-rm -fR Core/Src/porting/zelda3/zelda_assets.c
-	$(V)-rm -fR zelda3/tables/zelda3.sfc
-	$(V)$(MAKE) -C zelda3 clean
-	$(V)-rm -fR Core/Src/porting/smw/smw_assets.c
-	$(V)-rm -fR smw/assets/smw.sfc
-	$(V)$(MAKE) -C smw clean
 
 distclean: clean
 	$(V)$(ECHO) [ RM ] $(SDK_DIR)

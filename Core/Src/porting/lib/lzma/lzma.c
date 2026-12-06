@@ -10,7 +10,8 @@ static void *SzAlloc(ISzAllocPtr p, size_t size) {
 static void SzFree(ISzAllocPtr p, void *address) {
 }
 
-const uint8_t lzma_prop_data[5] = {0x5d, 0x00, 0x40, 0x00, 0x00};
+/* 128 KB LZMA dictionary (0 extra heap in one-shot LzmaDecode, decodes straight into dst) */
+const uint8_t lzma_prop_data[5] = {0x5d, 0x00, 0x00, 0x02, 0x00};
 
 void lzma_init_allocs(ISzAlloc *allocs, uint8_t *heap){
     allocs->Alloc = SzAlloc;
