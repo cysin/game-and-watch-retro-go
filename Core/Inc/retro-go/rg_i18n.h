@@ -42,6 +42,16 @@ uint8_t odroid_settings_fc_gametime_mode_get(void);
 void odroid_settings_fc_gametime_mode_set(uint8_t mode);
 uint8_t odroid_settings_cps1_gametime_mode_get(void);
 void odroid_settings_cps1_gametime_mode_set(uint8_t mode);
+uint8_t odroid_settings_power_profile_get(void);
+void odroid_settings_power_profile_set(uint8_t profile);
+uint8_t odroid_settings_fc_audio_rate_get(void);
+void odroid_settings_fc_audio_rate_set(uint8_t rate);
+uint8_t odroid_settings_cps1_z80_mute_skip_get(void);
+void odroid_settings_cps1_z80_mute_skip_set(uint8_t enable);
+uint8_t odroid_settings_auto_dim_get(void);
+void odroid_settings_auto_dim_set(uint8_t mode);
+uint8_t odroid_settings_ingame_sleep_get(void);
+void odroid_settings_ingame_sleep_set(uint8_t mode);
 
 int8_t odroid_settings_font_get();
 void odroid_settings_font_set(int8_t font);

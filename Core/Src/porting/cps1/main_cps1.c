@@ -151,6 +151,8 @@ static int16_t             cps1_auto_angle  = 0;
 
 static char opt_disp_txt[16];
 static char opt_dial_txt[16];
+static char opt_power_txt[12];
+static char opt_z80skip_txt[8];
 static char opt_hud_txt[8];
 
 static bool opt_disp_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
@@ -179,6 +181,35 @@ static bool opt_dial_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t ev
         cps1_dial_mode ^= 1u;
     }
     strcpy(option->value, cps1_dial_mode ? "Auto-Aim" : "GAME/TIME");
+    return event == ODROID_DIALOG_ENTER;
+}
+
+static bool opt_power_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+{
+    static const char *labels[3] = { "Auto Eco", "Max Batt", "Perf 280M" };
+    (void)repeat;
+    uint8_t p = odroid_settings_power_profile_get();
+    if (event == ODROID_DIALOG_NEXT) {
+        p = (p + 1) % 3;
+        odroid_settings_power_profile_set(p);
+    } else if (event == ODROID_DIALOG_PREV) {
+        p = (p + 2) % 3;
+        odroid_settings_power_profile_set(p);
+    }
+    strcpy(option->value, labels[p]);
+    return event == ODROID_DIALOG_ENTER;
+}
+
+static bool opt_z80skip_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+{
+    (void)repeat;
+    uint8_t en = odroid_settings_cps1_z80_mute_skip_get();
+    if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_PREV) {
+        en ^= 1u;
+        odroid_settings_cps1_z80_mute_skip_set(en);
+        cps1_set_z80_mute_skip(en);
+    }
+    strcpy(option->value, en ? "On" : "Off");
     return event == ODROID_DIALOG_ENTER;
 }
 
@@ -284,17 +315,20 @@ static void build_cps1_input(const odroid_gamepad_state_t *js, cps1_input_t *out
     out->dial_delta = dial;
 }
 
-static void draw_cps1_perf_hud(void)
+static void draw_cps1_perf_hud(bool muted)
 {
     if (!cps1_perf_hud) return;
-    char hud[48];
-    uint32_t busy = cpumon_stats.busy_ms;
-    uint32_t slp  = cpumon_stats.sleep_ms;
-    uint32_t tot  = busy + slp;
-    uint32_t wfi_pct = tot ? (slp * 100u) / tot : 0u;
-    snprintf(hud, sizeof(hud), "CPS1 %s WFI:%lu%%",
-             cps1_short_name(), (unsigned long)wfi_pct);
-    odroid_overlay_draw_text(4, 0, 140, hud, C_GW_YELLOW, C_BLACK);
+    static char hud[40];
+    static uint8_t hud_tick = 0;
+    if ((hud_tick++ & 7u) == 0u || hud[0] == '\0') {
+        const char *aud = muted ? "MUTE" : (cps1_is_qsound() ? "24k" : "22k");
+        snprintf(hud, sizeof(hud), "CPS %uM V%u C:%u%% W:%u%% %s",
+                 (unsigned)power_get_sysclk_mhz(),
+                 (unsigned)power_get_vos_level(),
+                 (unsigned)common_emu_dvfs_get_busy_pct(),
+                 (unsigned)common_cpumon_get_wfi_pct(), aud);
+    }
+    odroid_overlay_draw_text(4, 0, (uint16_t)(strlen(hud) * 8u), hud, C_GW_YELLOW, C_BLACK);
 }
 
 static void cps1_repaint_menu_bg(void)
@@ -350,13 +384,19 @@ int app_main_cps1(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
     }
 
     update_cheats_cps1();
+    cps1_set_z80_mute_skip(odroid_settings_cps1_z80_mute_skip_get());
+
+    /* Start CPS1 at P4 280 MHz for fast boot/load; Auto-DVFS scales down to P2/P3 when headroom allows */
+    common_emu_dvfs_reset(POWER_TIER_P4_280M);
 
     while (1) {
         odroid_dialog_choice_t options[] = {
-            {301, "Display",  opt_disp_txt, 1, &opt_disp_cb},
-            {304, "Dial",     opt_dial_txt, cps1_is_dial() ? 1 : -1, &opt_dial_cb},
-            {305, "Perf HUD", opt_hud_txt,  1, &opt_hud_cb},
-            {306, "Reset",    NULL,         1, &opt_reset_cb},
+            {301, "Display",       opt_disp_txt,    1, &opt_disp_cb},
+            {304, "Dial",          opt_dial_txt,    cps1_is_dial() ? 1 : -1, &opt_dial_cb},
+            {307, "Power Mode",    opt_power_txt,   1, &opt_power_cb},
+            {308, "Mute Z80 Skip", opt_z80skip_txt, 1, &opt_z80skip_cb},
+            {305, "Perf HUD",      opt_hud_txt,     1, &opt_hud_cb},
+            {306, "Reset",         NULL,            1, &opt_reset_cb},
             ODROID_DIALOG_CHOICE_LAST
         };
 
@@ -368,9 +408,11 @@ int app_main_cps1(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
         common_emu_input_loop(&joystick, options, &cps1_repaint_menu_bg);
         common_emu_input_loop_handle_turbo(&joystick);
 
+        common_emu_clear_dwt_cycles();
+
         build_cps1_input(&joystick, &inp);
 
-        /* Skip audio synthesis completely when muted for maximum __WFI() battery sleep! */
+        /* Skip audio synthesis (and Z80 sound CPU) completely when muted! */
         bool muted = common_emu_sound_loop_is_muted();
         int16_t *audio_buf = muted ? NULL : audio_get_active_buffer();
         uint16_t audio_len = muted ? 0u   : audio_get_buffer_length();
@@ -387,12 +429,20 @@ int app_main_cps1(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
         }
 
         if (draw_frame) {
-            draw_cps1_perf_hud();
             common_ingame_overlay();
+        }
+
+        /* Capture true emu + render + audio cycles BEFORE optional Perf HUD so HUD never biases DVFS */
+        uint32_t busy_cycles = common_emu_get_dwt_cycles();
+
+        if (draw_frame) {
+            draw_cps1_perf_hud(muted);
             lcd_swap();
         }
 
         common_emu_sound_sync(false);
+
+        common_emu_dvfs_update(busy_cycles, !draw_frame, POWER_TIER_P1_84M, POWER_TIER_P4_280M);
     }
 
     return 0;

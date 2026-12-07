@@ -186,6 +186,7 @@ uint32_t lcd_get_pixel_position()
 
 void lcd_swap(void)
 {
+  __DSB();
   HAL_LTDC_Reload(&hltdc, LTDC_RELOAD_VERTICAL_BLANKING);
   active_framebuffer = active_framebuffer ? 0 : 1;
 #ifdef SALEAE_DEBUG_SIGNALS

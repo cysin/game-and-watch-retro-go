@@ -50,6 +50,12 @@ static uint32_t qsound_irq_acc;
 static uint32_t frame_counter;
 static uint32_t total_m68k_cycles;
 static uint32_t total_z80_cycles;
+static uint8_t  cps1_z80_mute_skip = 1;
+
+void cps1_set_z80_mute_skip(int enable)
+{
+    cps1_z80_mute_skip = enable ? 1u : 0u;
+}
 
 /* Audio mix scratch for YM2151 + OKI6295 mono output */
 static int32_t  snd_mix_buf[512];
@@ -657,11 +663,13 @@ void cps1_run_frame(uint16_t *lcd_fb, int render_video,
     const int slices = 16;
     const int32_t m68k_per_slice = is_12mhz ? 12500 : 10417;
     const int32_t z80_per_slice  = is_qsound ? 8333 : 3729;
+    /* Skip Z80 sound CPU when muted after initial boot handshake (verified bit-exact on dino/wof) */
+    const int skip_z80 = (!audio_out && cps1_z80_mute_skip && frame_counter >= 30u);
 
     for (int s = 0; s < slices; s++) {
         total_m68k_cycles += (uint32_t)C68k_Exec(&C68K, m68k_per_slice);
 
-        if (cpu2_rom) {
+        if (cpu2_rom && !skip_z80) {
             int32_t zc = Cz80_Exec(&CZ80, z80_per_slice);
             total_z80_cycles += (uint32_t)zc;
 

@@ -175,7 +175,27 @@ SECTIONS
     __extflash_game_rom_end__ = .;
   } > EXTFLASH
 
-  /* ==================== FC (FCEUmm) Overlay ==================== */
+  /* ==================== FC (FCEUmm) Overlays (0-wait ITCM hot core + AXI RAM_EMU) ==================== */
+  .overlay_nes_fceu_itcm __itcram_end__ : {
+    . = ALIGN(4);
+    _OVERLAY_NES_FCEU_ITCM_VMA = .;
+    build/nes_fceu/x6502.o (.text .text* .rodata.CycTable)
+    build/nes_fceu/ppu.o (.text .text*)
+    build/nes_fceu/fceu-sound.o (.text .text*)
+    build/nes_fceu/fceu.o (.text .text*)
+    build/nes_fceu/fceu-cart.o (.text .text*)
+    build/nes_fceu/filter.o (.text .text*)
+    build/nes_fceu/input.o (.text .text*)
+    build/nes_fceu/datalatch.o (.text .text*)
+    build/nes_fceu/mmc1.o (.text .text*)
+    build/nes_fceu/mmc3.o (.text .text*)
+    build/nes_fceu/main_nes_fceu.o (.text._blit* .text.blit* .text.screen_blit_nn* .text.update_sound_nes*)
+    . = ALIGN(4);
+    ASSERT((. - ORIGIN(ITCMRAM)) <= LENGTH(ITCMRAM), "Error: FC ITCM overlay overflow (>64KB ITCMRAM)");
+  } AT> EXTFLASH
+  _OVERLAY_NES_FCEU_ITCM_LOAD_START = LOADADDR(.overlay_nes_fceu_itcm);
+  _OVERLAY_NES_FCEU_ITCM_SIZE = SIZEOF(.overlay_nes_fceu_itcm);
+
   .overlay_nes_fceu __RAM_EMU_START__ : {
     . = ALIGN(4);
     __ram_emu_nes_fceu_start__ = .;
@@ -189,9 +209,10 @@ SECTIONS
   .overlay_nes_fceu_bss _OVERLAY_NES_FCEU_LOAD_END (NOLOAD) : {
     . = ALIGN(4);
     _OVERLAY_NES_FCEU_BSS_START = .;
-    build/nes_fceu/*.o (.bss .bss*)
+    build/nes_fceu/fceu-cart.o (.bss.nothing)
+    EXCLUDE_FILE(build/nes_fceu/x6502.o build/nes_fceu/ppu.o build/nes_fceu/fceu.o build/nes_fceu/fceu-cart.o) build/nes_fceu/*.o (.bss .bss*)
     . = ALIGN(4);
-    build/nes_fceu/*.o (COMMON)
+    EXCLUDE_FILE(build/nes_fceu/x6502.o build/nes_fceu/ppu.o build/nes_fceu/fceu.o build/nes_fceu/fceu-cart.o) build/nes_fceu/*.o (COMMON)
     . = ALIGN(4);
     _NES_FCEU_ROM_UNPACK_BUFFER = .;
     _OVERLAY_NES_FCEU_BSS_END = .;
@@ -386,9 +407,9 @@ SECTIONS
   {
     _sbss = .;
     __bss_start__ = _sbss;
-    *(.bss)
-    *(.bss*)
-    *(COMMON)
+    EXCLUDE_FILE(build/nes_fceu/*.o) *(.bss)
+    EXCLUDE_FILE(build/nes_fceu/*.o) *(.bss*)
+    EXCLUDE_FILE(build/nes_fceu/*.o) *(COMMON)
     . = ALIGN(4);
     _ebss = .;
     __bss_end__ = _ebss;
@@ -402,6 +423,20 @@ SECTIONS
     . = ALIGN(16);
     __dtcm_emu_end__ = .;
   } > DTCMRAM
+
+  /* Mutually exclusive 0-wait DTCM hot BSS for FC (overlaid onto CPS1 ._dtcm_emu, 0 extra DTCM) */
+  ._dtcm_emu_nes __dtcm_emu_start__ (NOLOAD) :
+  {
+    . = ALIGN(16);
+    *(.nes_dtcm .nes_dtcm*)
+    build/nes_fceu/x6502.o (.bss .bss* COMMON)
+    build/nes_fceu/ppu.o (.bss .bss* COMMON)
+    build/nes_fceu/fceu.o (.bss .bss* COMMON)
+    build/nes_fceu/fceu-cart.o (.bss .bss* COMMON)
+    . = ALIGN(16);
+    __dtcm_emu_nes_end__ = .;
+    ASSERT(ABSOLUTE(__dtcm_emu_nes_end__) <= ABSOLUTE(__dtcm_emu_end__), "Error: NES DTCM overlay exceeds ._dtcm_emu");
+  }
 
   ._persistent (NOLOAD) :
   {

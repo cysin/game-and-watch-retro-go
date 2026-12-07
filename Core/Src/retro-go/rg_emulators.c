@@ -462,17 +462,24 @@ void emulator_start(retro_emulator_file_t *file, bool load_state, bool start_pau
     // odroid_settings_RomFilePath_set(path);
     // odroid_settings_commit();
 
+    // Boost to P4 280 MHz / 93.33 MHz OSPI for fast overlay copy, LZMA unpack, and savestate load
+    power_set_tier(POWER_TIER_P4_280M);
+
     // Gate menu-only peripheral clocks (JPEG, DMA2D) for lower battery consumption in-game
     power_enter_emu_mode();
 
-    // Reinit AHB & ITC RAM memory allocation
+    // Reinit AHB & ITC RAM memory allocation + shared 0-wait DTCM emu overlay
     ahb_init();
     itc_init();
+    memset(__dtcm_emu_start__, 0x0, (size_t)(__dtcm_emu_end__ - __dtcm_emu_start__));
 
     // odroid_system_switch_app(((retro_emulator_t *)file->emulator)->partition);
     retro_emulator_t *emu = file_to_emu(file);
     if (strcmp(emu->system_name, "Nintendo Entertainment System") == 0) {
 #ifdef ENABLE_EMULATOR_NES
+        if ((size_t)&_OVERLAY_NES_FCEU_ITCM_SIZE > 0) {
+            memcpy(__itcram_end__, &_OVERLAY_NES_FCEU_ITCM_LOAD_START, (size_t)&_OVERLAY_NES_FCEU_ITCM_SIZE);
+        }
         memcpy(&__RAM_EMU_START__, &_OVERLAY_NES_FCEU_LOAD_START, (size_t)&_OVERLAY_NES_FCEU_SIZE);
         memset(&_OVERLAY_NES_FCEU_BSS_START, 0x0, (size_t)&_OVERLAY_NES_FCEU_BSS_SIZE);
         SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_NES_FCEU_SIZE);

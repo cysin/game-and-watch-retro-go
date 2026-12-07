@@ -28,6 +28,8 @@ extern uint32_t _sitcram_hot;
 extern uint32_t __itcram_hot_start__;
 extern uint32_t __itcram_hot_end__;
 extern uint8_t __itcram_end__[];
+extern uint8_t __dtcm_emu_start__[];
+extern uint8_t __dtcm_emu_end__[];
 
 extern uint8_t __sram4_start__[];
 extern uint8_t __sram4_end__[];
@@ -42,7 +44,9 @@ extern uint8_t __fbflash_end__;
 // Array declarations avoid GCC __memcpy_chk false dest_size=1 diagnostics
 extern void * __RAM_EMU_START__[];
 
-// FC (FCEUmm) overlay
+// FC (FCEUmm) overlay (ITCM zero-wait hot core + AXI RAM_EMU)
+extern void * _OVERLAY_NES_FCEU_ITCM_LOAD_START[];
+extern uint8_t _OVERLAY_NES_FCEU_ITCM_SIZE;
 extern void * _OVERLAY_NES_FCEU_LOAD_START[];
 extern uint8_t _OVERLAY_NES_FCEU_SIZE;
 extern void * _OVERLAY_NES_FCEU_BSS_START[];

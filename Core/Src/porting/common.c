@@ -57,6 +57,15 @@ common_emu_state_t common_emu_state = {
 };
 
 static int32_t frame_integrator = 0;
+static uint32_t sync_last_dma_counter = 0;
+static uint32_t sync_last_lcd_counter = 0;
+static uint16_t dvfs_busy_ema_x8 = 0;
+static uint8_t  dvfs_last_pct = 0;
+static uint8_t  dvfs_high_streak = 0;
+static uint8_t  dvfs_low_streak = 0;
+static uint16_t cpumon_wfi_ema_x8 = 0;
+static uint32_t power_last_activity_s = 0;
+static bool     power_activity_inited = false;
 
 void common_emu_frame_loop_reset(void){
     common_emu_state.last_sync_time = 0;
@@ -66,6 +75,13 @@ void common_emu_frame_loop_reset(void){
     common_emu_state.pause_after_frames=0;
     common_emu_state.startup_frames=0;
     frame_integrator = 0;
+    sync_last_dma_counter = 0;
+    sync_last_lcd_counter = 0;
+    cpumon_wfi_ema_x8 = 0;
+    cpumon_stats.last_busy = 0;
+    cpumon_stats.busy_ms = 0;
+    cpumon_stats.sleep_ms = 0;
+    power_last_activity_s = uptime_get();
 }
 
 bool common_emu_frame_loop(void){
@@ -75,6 +91,14 @@ bool common_emu_frame_loop(void){
     bool draw_frame = common_emu_state.skip_frames < 2;
 
     if( !cpumon_stats.busy_ms ) cpumon_busy();
+    {
+        uint32_t tot_ms = cpumon_stats.busy_ms + cpumon_stats.sleep_ms;
+        if (tot_ms > 0u) {
+            uint32_t wfi_pct = (cpumon_stats.sleep_ms * 100u) / tot_ms;
+            if (wfi_pct > 100u) wfi_pct = 100u;
+            cpumon_wfi_ema_x8 = (uint16_t)(cpumon_wfi_ema_x8 - (cpumon_wfi_ema_x8 >> 3) + wfi_pct);
+        }
+    }
     odroid_system_tick(!draw_frame, 0, cpumon_stats.busy_ms);
     cpumon_reset();
 
@@ -150,6 +174,8 @@ void common_emu_input_loop(odroid_gamepad_state_t *joystick, odroid_dialog_choic
         ingame_overlay_loop();
         repaint();
     }
+
+    common_power_check_idle(joystick->bitmask != 0, true);
 
     if(joystick->values[ODROID_INPUT_VOLUME]){  // PAUSE/SET button
         // PAUSE/SET has been pressed, checking additional inputs for macros
@@ -282,7 +308,10 @@ void common_emu_input_loop(odroid_gamepad_state_t *joystick, odroid_dialog_choic
         clear_frames = 2;
 
         common_emu_state.startup_frames = 0;
+        sync_last_dma_counter = 0;
+        sync_last_lcd_counter = 0;
         cpumon_stats.last_busy = 0;
+        common_power_note_activity();
     }
     else if (!joystick->values[ODROID_INPUT_VOLUME]){
         pause_pressed = false;
@@ -394,19 +423,37 @@ void common_emu_sound_sync(bool use_nops) {
 #ifdef SALEAE_DEBUG_SIGNALS
         HAL_GPIO_WritePin(DEBUG_PORT_PIN_4, DEBUG_PIN_4, GPIO_PIN_SET);
 #endif
-        static uint32_t last_dma_counter = 0;
-        if (last_dma_counter == 0) {
-            last_dma_counter = dma_counter;
-        }
-        for (uint8_t p = 0; p < common_emu_state.pause_frames + 1; p++) {
-            while (dma_counter == last_dma_counter) {
-                if (use_nops) {
-                    __NOP();
-                } else {
-                    cpumon_sleep();
-                }
+        if (audio_is_hw_active()) {
+            if (sync_last_dma_counter == 0) {
+                sync_last_dma_counter = dma_counter;
             }
-            last_dma_counter = dma_counter;
+            for (uint8_t p = 0; p < common_emu_state.pause_frames + 1; p++) {
+                while (dma_counter == sync_last_dma_counter && audio_is_hw_active()) {
+                    if (use_nops) {
+                        __NOP();
+                    } else {
+                        cpumon_sleep();
+                    }
+                }
+                sync_last_dma_counter = dma_counter;
+            }
+            sync_last_lcd_counter = lcd_get_frame_counter();
+        } else {
+            /* Audio HW powered off (muted): pace strictly to LTDC VBlank via __WFI() */
+            if (sync_last_lcd_counter == 0) {
+                sync_last_lcd_counter = lcd_get_frame_counter();
+            }
+            for (uint8_t p = 0; p < common_emu_state.pause_frames + 1; p++) {
+                while (lcd_get_frame_counter() == sync_last_lcd_counter) {
+                    if (use_nops) {
+                        __NOP();
+                    } else {
+                        cpumon_sleep();
+                    }
+                }
+                sync_last_lcd_counter = lcd_get_frame_counter();
+            }
+            sync_last_dma_counter = dma_counter;
         }
 #ifdef SALEAE_DEBUG_SIGNALS
         HAL_GPIO_WritePin(DEBUG_PORT_PIN_4, DEBUG_PIN_4, GPIO_PIN_RESET);
@@ -418,8 +465,10 @@ void common_emu_sound_sync(bool use_nops) {
 }
 
 bool common_emu_sound_loop_is_muted() {
-    if (audio_mute || odroid_audio_volume_get() == ODROID_AUDIO_VOLUME_MIN) {
-        audio_clear_active_buffer();
+    if (audio_mute || odroid_audio_volume_get() == ODROID_AUDIO_VOLUME_MIN || !audio_is_hw_active()) {
+        if (audio_is_hw_active()) {
+            audio_clear_active_buffer();
+        }
         return true;
     }
     return false;
@@ -427,6 +476,164 @@ bool common_emu_sound_loop_is_muted() {
 
 uint8_t common_emu_sound_get_volume() {
     return volume_tbl[odroid_audio_volume_get()];
+}
+
+static const uint16_t dvfs_tier_mhz[POWER_TIER_COUNT] = { 64, 88, 160, 224, 280 };
+
+void common_emu_dvfs_reset(power_tier_t initial_tier) {
+    dvfs_busy_ema_x8 = 50u << 3;
+    dvfs_last_pct = 50;
+    dvfs_high_streak = 0;
+    dvfs_low_streak = 0;
+    if (odroid_settings_power_profile_get() == 2) {
+        power_set_tier(POWER_TIER_P4_280M);
+    } else {
+        power_set_tier(initial_tier);
+    }
+    common_emu_enable_dwt_cycles();
+}
+
+uint8_t common_emu_dvfs_get_busy_pct(void) {
+    uint32_t v = (dvfs_busy_ema_x8 + 4u) >> 3;
+    return (uint8_t)(v > 100u ? 100u : v);
+}
+
+uint8_t common_emu_dvfs_get_raw_pct(void) {
+    return dvfs_last_pct;
+}
+
+uint8_t common_cpumon_get_wfi_pct(void) {
+    uint32_t v = (cpumon_wfi_ema_x8 + 4u) >> 3;
+    return (uint8_t)(v > 100u ? 100u : v);
+}
+
+void common_emu_dvfs_update(uint32_t busy_cycles, bool frame_skipped,
+                            power_tier_t min_tier, power_tier_t max_tier) {
+    rg_app_desc_t *app = odroid_system_get_app();
+    uint8_t profile = odroid_settings_power_profile_get();
+    power_tier_t cur = power_get_tier();
+
+    uint32_t fps = (common_emu_state.frame_time_10us >= 1900) ? 50u : 60u;
+    uint32_t cur_mhz = power_get_sysclk_mhz();
+    uint32_t budget = cur_mhz * (1000000u / fps);
+    uint32_t pct = budget ? ((busy_cycles * 100u) / budget) : 100u;
+    if (pct > 200u) pct = 200u;
+    dvfs_last_pct = (uint8_t)pct;
+    uint32_t ema_in = (pct > 100u) ? 100u : pct;
+    dvfs_busy_ema_x8 = (uint16_t)(dvfs_busy_ema_x8 - (dvfs_busy_ema_x8 >> 3) + ema_in);
+
+    /* Performance profile or speedup active -> lock to P4 280 MHz */
+    if (profile == 2 || (app && app->speedupEnabled != SPEEDUP_1x)) {
+        if (cur != POWER_TIER_P4_280M) {
+            power_set_tier(POWER_TIER_P4_280M);
+        }
+        dvfs_high_streak = 0;
+        dvfs_low_streak = 0;
+        return;
+    }
+
+    if (cur < min_tier) {
+        power_set_tier(min_tier);
+        dvfs_high_streak = 0;
+        dvfs_low_streak = 0;
+        return;
+    }
+    if (cur > max_tier) {
+        power_set_tier(max_tier);
+        dvfs_high_streak = 0;
+        dvfs_low_streak = 0;
+        return;
+    }
+
+    const uint32_t up_thresh   = (profile == 1) ? 96u : 94u;
+    const uint32_t down_pred   = (profile == 1) ? 88u : 85u;
+    const uint8_t  down_frames = (profile == 1) ? 20u : 30u;
+
+    /* Fast ramp-up: never drop 60 FPS */
+    if (frame_skipped || pct >= 97u) {
+        if (cur < max_tier) {
+            power_tier_t next = (cur + 2 <= max_tier) ? (power_tier_t)(cur + 2) : max_tier;
+            power_set_tier(next);
+        }
+        dvfs_high_streak = 0;
+        dvfs_low_streak = 0;
+        return;
+    }
+
+    if (pct > up_thresh) {
+        dvfs_low_streak = 0;
+        if (++dvfs_high_streak >= 2u) {
+            if (cur < max_tier) {
+                power_set_tier((power_tier_t)(cur + 1));
+            }
+            dvfs_high_streak = 0;
+        }
+        return;
+    }
+
+    dvfs_high_streak = 0;
+
+    /* Hysteresis ramp-down using predicted load on (cur - 1) with clean 10-12% deadband */
+    if (cur > min_tier) {
+        uint32_t next_mhz = dvfs_tier_mhz[cur - 1];
+        uint32_t pred_pct = (pct * cur_mhz) / next_mhz;
+        if (pred_pct < down_pred) {
+            if (++dvfs_low_streak >= down_frames) {
+                power_set_tier((power_tier_t)(cur - 1));
+                dvfs_low_streak = 0;
+            }
+            return;
+        }
+    }
+    dvfs_low_streak = 0;
+}
+
+void common_power_note_activity(void) {
+    power_last_activity_s = uptime_get();
+    power_activity_inited = true;
+    if (odroid_display_is_dimmed()) {
+        odroid_display_set_dimmed(false);
+    }
+}
+
+bool common_power_check_idle(bool has_input, bool allow_ingame_sleep) {
+    if (has_input) {
+        bool was_dimmed = odroid_display_is_dimmed();
+        common_power_note_activity();
+        return was_dimmed;
+    }
+
+    uint32_t now = uptime_get();
+    if (!power_activity_inited) {
+        power_last_activity_s = now;
+        power_activity_inited = true;
+        return false;
+    }
+    uint32_t idle_s = now - power_last_activity_s;
+
+    static const uint16_t dim_tbl[3]   = { 0, 30, 60 };
+    static const uint16_t sleep_tbl[3] = { 0, 300, 600 };
+
+    uint16_t dim_s = dim_tbl[odroid_settings_auto_dim_get()];
+    if (dim_s > 0 && idle_s >= dim_s) {
+        odroid_display_set_dimmed(true);
+    }
+
+    if (allow_ingame_sleep) {
+        uint16_t sleep_s = sleep_tbl[odroid_settings_ingame_sleep_get()];
+        if (sleep_s > 0 && idle_s >= sleep_s) {
+            audio_stop_playing();
+            odroid_display_set_dimmed(false);
+            power_set_tier(POWER_TIER_P4_280M);
+#if OFF_SAVESTATE == 1
+            odroid_system_emu_save_state(1);
+#else
+            odroid_system_emu_save_state(0);
+#endif
+            odroid_system_sleep();
+        }
+    }
+    return false;
 }
 
 /* DWT counter used to measure time execution */

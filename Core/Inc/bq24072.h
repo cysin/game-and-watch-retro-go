@@ -21,5 +21,6 @@ int bq24072_get_percent(void);
 int bq24072_get_percent_filtered(void);
 
 void bq24072_poll(void);
+void bq24072_poll_if_due(void);
 
 #endif // BQ24072_H

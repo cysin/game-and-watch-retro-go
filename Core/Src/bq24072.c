@@ -4,8 +4,11 @@
 #include <stm32h7xx_hal.h>
 
 #include "bq24072.h"
+#include "main.h"
 
 #include "utils.h"
+
+#define BQ24072_POLL_INTERVAL_S 10u
 
 #define BQ24072_BATTERY_FULL    13000
 #define BQ24072_BATTERY_LOWBAT  11000
@@ -48,6 +51,10 @@ static struct {
     }           last;
 } bq24072_data;
 
+static uint32_t bq24072_last_poll_s = 0;
+static volatile bool bq24072_adc_busy = false;
+static bool bq24072_initialized = false;
+
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc)
 {
     bq24072_data.value = HAL_ADC_GetValue(hadc);
@@ -57,6 +64,9 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef* hadc)
 #endif
 
     HAL_ADC_Stop_IT(hadc);
+    RCC->AHB1LPENR &= ~RCC_AHB1LPENR_ADC12LPEN;
+    __HAL_RCC_ADC12_CLK_DISABLE();
+    bq24072_adc_busy = false;
 }
 
 int32_t bq24072_init(void)
@@ -64,10 +74,12 @@ int32_t bq24072_init(void)
     // Read initial states
     bq24072_handle_power_good();
     bq24072_handle_charging();
+    bq24072_last_poll_s = uptime_get();
+    bq24072_initialized = true;
     bq24072_poll();
 
-    // Start timer for voltage poll
-    HAL_TIM_Base_Start_IT(&htim1);
+    // TIM1 1 Hz wakeup timer removed: battery ADC is now polled every 10s via LSE RTC uptime
+    __HAL_RCC_TIM1_CLK_DISABLE();
 
     return 0;
 }
@@ -181,6 +193,28 @@ int bq24072_get_percent_filtered(void)
 
 void bq24072_poll(void)
 {
-    HAL_ADC_Start_IT(&hadc1);
+    if (bq24072_adc_busy) {
+        return;
+    }
+    bq24072_adc_busy = true;
+    __HAL_RCC_ADC12_CLK_ENABLE();
+    RCC->AHB1LPENR |= RCC_AHB1LPENR_ADC12LPEN;
+    if (HAL_ADC_Start_IT(&hadc1) != HAL_OK) {
+        RCC->AHB1LPENR &= ~RCC_AHB1LPENR_ADC12LPEN;
+        __HAL_RCC_ADC12_CLK_DISABLE();
+        bq24072_adc_busy = false;
+    }
+}
+
+void bq24072_poll_if_due(void)
+{
+    if (!bq24072_initialized || bq24072_adc_busy) {
+        return;
+    }
+    uint32_t now = uptime_get();
+    if ((uint32_t)(now - bq24072_last_poll_s) >= BQ24072_POLL_INTERVAL_S) {
+        bq24072_last_poll_s = now;
+        bq24072_poll();
+    }
 }
 

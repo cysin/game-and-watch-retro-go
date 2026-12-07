@@ -14,6 +14,9 @@
 #include "lzma.h"
 #include "appid.h"
 #include "fceu.h"
+#include "x6502.h"
+#include "ppu.h"
+#include "input.h"
 #include "cheat.h"
 #include "fceu-state.h"
 #include "fceu-cart.h"
@@ -41,26 +44,33 @@ static char crop_overscan_h_text[5];
 static char next_disk_text[32];
 static char eject_insert_text[32];
 static char overclocking_text[32];
-static char fc_lowpower_text[12];
+static char fc_power_text[12];
+static char fc_audio_rate_text[12];
 static char fc_hud_text[8];
 static uint8_t palette_index = 0;
 static uint8_t overclocking_type = 0;
 static uint8_t allow_swap_disk = 0;
 static bool disable_sprite_limit = false;
-static bool fc_lowpower_mode = false;
 static bool fc_perf_hud = false;
+static bool nes_is_mapper85 = false;
+static bool nes_sound_muted_state = false;
+static bool nes_rate_dirty = false;
+static uint32_t nes_active_rate = 24000;
+static char fc_hud_buf[40];
+static uint8_t fc_hud_tick = 0;
 
 uint8_t *UNIFchrrama = 0;
 
-unsigned overclock_enabled = -1;
-unsigned overclocked = 0;
+unsigned overclock_enabled = 0;
+unsigned overclocked __attribute__((section(".nes_dtcm")));
 unsigned skip_7bit_overclocking = 1; /* 7-bit samples have priority over overclocking */
 unsigned totalscanlines = 240;
 unsigned normal_scanlines = 240;
 unsigned extrascanlines = 0;
 unsigned vblankscanlines = 0;
 
-#define NES_FREQUENCY_18K 18000 // 18 kHz to limit cpu usage
+#define NES_FREQUENCY_18K 18000 // 18 kHz to limit cpu usage (Mapper 85 FM)
+#define NES_FREQUENCY_24K 24000 // 24 kHz Eco (0.00% PLL2 error, half APU load)
 #define NES_FREQUENCY_48K 48000
 static uint samplesPerFrame;
 
@@ -512,8 +522,7 @@ static bool LoadState(char *pathName)
 
 unsigned dendy = 0;
 
-static uint16_t palette565[256];
-static uint32_t palette_spaced_565[256];
+static uint16_t palette565[256] __attribute__((section(".nes_dtcm")));
 
 #define RED_SHIFT 11
 #define GREEN_SHIFT 5
@@ -525,10 +534,7 @@ static uint32_t palette_spaced_565[256];
 
 void FCEUD_SetPalette(uint8_t index, uint8_t r, uint8_t g, uint8_t b)
 {
-    uint16_t color_565 = BUILD_PIXEL_RGB565(r >> RED_EXPAND, g >> GREEN_EXPAND, b >> BLUE_EXPAND);
-    palette565[index] = color_565;
-    uint32_t sc = ((0b1111100000000000&color_565)<<10) | ((0b0000011111100000&color_565)<<5) | ((0b0000000000011111&color_565));
-    palette_spaced_565[index] = sc;
+    palette565[index] = BUILD_PIXEL_RGB565(r >> RED_EXPAND, g >> GREEN_EXPAND, b >> BLUE_EXPAND);
 }
 
 static void nesInputUpdate(odroid_gamepad_state_t *joystick)
@@ -582,146 +588,167 @@ static void nesInputUpdate(odroid_gamepad_state_t *joystick)
     fceu_joystick = input_buf;
 }
 
-// No scaling
-__attribute__((optimize("unroll-loops")))
-static inline void blit_normal(uint8_t *src, uint16_t *framebuffer) {
-    uint32_t x, y;
-    uint8_t incr   = 0;
-    uint16_t width  = NES_WIDTH;
-    uint16_t height = NES_HEIGHT;
-    uint8_t offset_x  = (GW_LCD_WIDTH - width) / 2;
-    uint8_t offset_y  = 0;
+/* Fast exact 50/50 RGB565 blend (0 LUT masks, 3 ARM ALU ops) */
+static inline uint32_t mix50_565(uint32_t a, uint32_t b) {
+    return (a & b) + (((a ^ b) & 0xF7DEu) >> 1);
+}
 
-    incr     += (crop_overscan_h ? 16 : 0);
-    width    -= (crop_overscan_h ? 16 : 0);
-    height   -= (crop_overscan_v ? 16 : 0);
-    src      += (crop_overscan_v ? ((crop_overscan_h ? 8 : 0) + NES_WIDTH * 8) : (crop_overscan_h ? 8 : 0));
-    offset_x += (crop_overscan_h ? 8 : 0);
-    offset_y  = (crop_overscan_v ? 8 : 0);
+/* No scaling: direct 32-bit posted writes to Normal Non-Cacheable RAM_UC */
+static void blit_normal(uint8_t *src, uint16_t *framebuffer) {
+    const uint16_t *pal = palette565;
+    uint32_t width  = NES_WIDTH - (crop_overscan_h ? 16u : 0u);
+    uint32_t height = NES_HEIGHT - (crop_overscan_v ? 16u : 0u);
+    uint32_t incr   = crop_overscan_h ? 16u : 0u;
+    uint32_t offset_x = ((GW_LCD_WIDTH - NES_WIDTH) / 2u) + (crop_overscan_h ? 8u : 0u);
+    uint32_t offset_y = crop_overscan_v ? 8u : 0u;
+    src += (crop_overscan_v ? (NES_WIDTH * 8u) : 0u) + (crop_overscan_h ? 8u : 0u);
 
-    for (y = 0; y < height; y++, src += incr) {
-        for (x = 0; x < width; x++, src++) {
-            framebuffer[(y+offset_y) * GW_LCD_WIDTH + x + offset_x] = palette565[*src];
+    for (uint32_t y = 0; y < height; y++, src += incr) {
+        uint32_t *dst32 = (uint32_t *)&framebuffer[(y + offset_y) * GW_LCD_WIDTH + offset_x];
+        for (uint32_t x = 0; x < width; x += 4) {
+            uint32_t s = *(const uint32_t *)src;
+            src += 4;
+            dst32[0] = (uint32_t)pal[s & 0xFFu] | ((uint32_t)pal[(s >> 8) & 0xFFu] << 16);
+            dst32[1] = (uint32_t)pal[(s >> 16) & 0xFFu] | ((uint32_t)pal[s >> 24] << 16);
+            dst32 += 2;
         }
     }
 }
 
-__attribute__((optimize("unroll-loops")))
-static inline void screen_blit_nn(uint8_t *src, uint16_t *framebuffer)
+static void screen_blit_nn(uint8_t *src, uint16_t *framebuffer)
 {
-    uint16_t w1 = NES_WIDTH - (crop_overscan_h ? 16 : 0);
-    uint16_t h1 = NES_HEIGHT - (crop_overscan_v ? 16 : 0);
-    uint16_t w2 = GW_LCD_WIDTH;
-    uint16_t h2 = GW_LCD_HEIGHT;
-    uint8_t src_x_offset = (crop_overscan_h ? 8 : 0);
-    uint8_t src_y_offset = (crop_overscan_v ? 8 : 0);
-    int x_ratio = (int)((w1<<16)/w2) +1;
-    int y_ratio = (int)((h1<<16)/h2) +1;
+    const uint16_t *pal = palette565;
+    uint32_t w1 = NES_WIDTH - (crop_overscan_h ? 16u : 0u);
+    uint32_t h1 = NES_HEIGHT - (crop_overscan_v ? 16u : 0u);
+    uint32_t w2 = GW_LCD_WIDTH;
+    uint32_t h2 = GW_LCD_HEIGHT;
+    uint32_t src_x_offset = crop_overscan_h ? 8u : 0u;
+    uint32_t src_y_offset = crop_overscan_v ? 8u : 0u;
+    uint32_t x_ratio = ((w1 << 16) / w2) + 1u;
+    uint32_t y_ratio = ((h1 << 16) / h2) + 1u;
 
-    int x2;
-    int y2;
-
-    for (int i=0;i<h2;i++) {
-        for (int j=0;j<w2;j++) {
-            x2 = ((j*x_ratio)>>16) ;
-            y2 = ((i*y_ratio)>>16) ;
-            uint8_t b2 = src[((y2+src_y_offset)*NES_WIDTH)+x2+src_x_offset];
-            framebuffer[(i*w2)+j] = palette565[b2];
+    for (uint32_t i = 0; i < h2; i++) {
+        uint32_t y2 = (i * y_ratio) >> 16;
+        const uint8_t *src_row = &src[((y2 + src_y_offset) * NES_WIDTH) + src_x_offset];
+        uint32_t *dst32 = (uint32_t *)&framebuffer[i * w2];
+        uint32_t xacc = 0;
+        for (uint32_t j = 0; j < w2; j += 2) {
+            uint32_t p0 = pal[src_row[xacc >> 16]]; xacc += x_ratio;
+            uint32_t p1 = pal[src_row[xacc >> 16]]; xacc += x_ratio;
+            *dst32++ = p0 | (p1 << 16);
         }
     }
 }
 
-__attribute__((optimize("unroll-loops")))
-static inline void blit_nearest(uint8_t *src, uint16_t *framebuffer)
+static void blit_nearest(uint8_t *src, uint16_t *framebuffer)
 {
-    int w1 = NES_WIDTH - (crop_overscan_h ? 16 : 0);
-    int w2 = GW_LCD_WIDTH;
-    int h2 = GW_LCD_HEIGHT - (crop_overscan_v ? 16 : 0);
-    int src_x_offset = (crop_overscan_h ? 8 : 0);
-    int dst_x_offset = (crop_overscan_h ? 10 : 0);
-    uint8_t y_offset = (crop_overscan_v ? 8 : 0);
-    // duplicate one column every 3 lines -> x1.25
-    int scale_ctr = 3;
+    const uint16_t *pal = palette565;
+    uint32_t w1 = NES_WIDTH - (crop_overscan_h ? 16u : 0u);
+    uint32_t h2 = GW_LCD_HEIGHT - (crop_overscan_v ? 16u : 0u);
+    uint32_t src_x_offset = crop_overscan_h ? 8u : 0u;
+    uint32_t dst_x_offset = crop_overscan_h ? 10u : 0u;
+    uint32_t y_offset = crop_overscan_v ? 8u : 0u;
 
-    for (int y = y_offset; y < h2; y++) {
-        int ctr = 0;
-        uint8_t  *src_row  = &src[y*NES_WIDTH+src_x_offset];
-        uint16_t *dest_row = &framebuffer[y * w2 + dst_x_offset];
-        int x2 = 0;
-        for (int x = 0; x < w1; x++) {
-            uint16_t b2 = palette565[src_row[x]];
-            dest_row[x2++] = b2;
-            if (ctr++ == scale_ctr) {
-                ctr = 0;
-                dest_row[x2++] = b2;
-            }
+    /* 4 -> 5 nearest (8 input bytes -> 10 pixels = 5 direct 32-bit posted stores) */
+    for (uint32_t y = y_offset; y < h2; y++) {
+        const uint32_t *src32 = (const uint32_t *)&src[y * NES_WIDTH + src_x_offset];
+        uint32_t *dst32 = (uint32_t *)&framebuffer[y * GW_LCD_WIDTH + dst_x_offset];
+        for (uint32_t x = 0; x < w1; x += 8) {
+            uint32_t s0 = src32[0];
+            uint32_t s1 = src32[1];
+            src32 += 2;
+            uint32_t p0 = pal[s0 & 0xFFu];
+            uint32_t p1 = pal[(s0 >> 8) & 0xFFu];
+            uint32_t p2 = pal[(s0 >> 16) & 0xFFu];
+            uint32_t p3 = pal[s0 >> 24];
+            uint32_t p4 = pal[s1 & 0xFFu];
+            uint32_t p5 = pal[(s1 >> 8) & 0xFFu];
+            uint32_t p6 = pal[(s1 >> 16) & 0xFFu];
+            uint32_t p7 = pal[s1 >> 24];
+            dst32[0] = p0 | (p1 << 16);
+            dst32[1] = p2 | (p3 << 16);
+            dst32[2] = p3 | (p4 << 16);
+            dst32[3] = p5 | (p6 << 16);
+            dst32[4] = p7 | (p7 << 16);
+            dst32 += 5;
         }
     }
 }
 
-#define CONV(_b0) ((0b11111000000000000000000000&_b0)>>10) | ((0b000001111110000000000&_b0)>>5) | ((0b0000000000011111&_b0));
-
-__attribute__((optimize("unroll-loops")))
 static void blit_4to5(uint8_t *src, uint16_t *framebuffer) {
-    int w1 = NES_WIDTH - (crop_overscan_h ? 16 : 0);
-    int w2 = GW_LCD_WIDTH;
-    int h2 = GW_LCD_HEIGHT - (crop_overscan_v ? 16 : 0);
+    const uint16_t *pal = palette565;
+    uint32_t w1 = NES_WIDTH - (crop_overscan_h ? 16u : 0u);
+    uint32_t h2 = GW_LCD_HEIGHT - (crop_overscan_v ? 16u : 0u);
+    uint32_t src_x_offset = crop_overscan_h ? 8u : 0u;
+    uint32_t dst_x_offset = crop_overscan_h ? 10u : 0u;
+    uint32_t y_offset = crop_overscan_v ? 8u : 0u;
 
-    int src_x_offset = (crop_overscan_h ? 8 : 0);
-    int dst_x_offset = (crop_overscan_h ? 10 : 0);
-    uint8_t y_offset = (crop_overscan_v ? 8 : 0);
+    /* 4 -> 5 filtered (8 input bytes -> 10 pixels = 5 direct 32-bit posted stores) */
+    for (uint32_t y = y_offset; y < h2; y++) {
+        const uint32_t *src32 = (const uint32_t *)&src[y * NES_WIDTH + src_x_offset];
+        uint32_t *dst32 = (uint32_t *)&framebuffer[y * GW_LCD_WIDTH + dst_x_offset];
+        for (uint32_t x = 0; x < w1; x += 8) {
+            uint32_t s0 = src32[0];
+            uint32_t s1 = src32[1];
+            src32 += 2;
 
-    for (int y = y_offset; y < h2; y++) {
-        uint8_t  *src_row  = &src[y*NES_WIDTH+src_x_offset];
-        uint16_t *dest_row = &framebuffer[y * w2 + dst_x_offset];
-        for (int x_src = 0, x_dst=0; x_src < w1; x_src+=4, x_dst+=5) {
-            uint32_t b0 = palette_spaced_565[src_row[x_src]];
-            uint32_t b1 = palette_spaced_565[src_row[x_src+1]];
-            uint32_t b2 = palette_spaced_565[src_row[x_src+2]];
-            uint32_t b3 = palette_spaced_565[src_row[x_src+3]];
+            uint32_t p0 = pal[s0 & 0xFFu];
+            uint32_t p1 = pal[(s0 >> 8) & 0xFFu];
+            uint32_t p2 = pal[(s0 >> 16) & 0xFFu];
+            uint32_t p3 = pal[s0 >> 24];
+            uint32_t o1 = mix50_565(p0, mix50_565(p0, p1));
+            uint32_t o2 = mix50_565(p1, p2);
+            uint32_t o3 = mix50_565(p2, mix50_565(p2, p3));
 
-            dest_row[x_dst]   = CONV(b0);
-            dest_row[x_dst+1] = CONV((b0+b0+b0+b1)>>2);
-            dest_row[x_dst+2] = CONV((b1+b2)>>1);
-            dest_row[x_dst+3] = CONV((b2+b2+b2+b3)>>2);
-            dest_row[x_dst+4] = CONV(b3);
+            uint32_t p4 = pal[s1 & 0xFFu];
+            uint32_t p5 = pal[(s1 >> 8) & 0xFFu];
+            uint32_t p6 = pal[(s1 >> 16) & 0xFFu];
+            uint32_t p7 = pal[s1 >> 24];
+            uint32_t o6 = mix50_565(p4, mix50_565(p4, p5));
+            uint32_t o7 = mix50_565(p5, p6);
+            uint32_t o8 = mix50_565(p6, mix50_565(p6, p7));
+
+            dst32[0] = p0 | (o1 << 16);
+            dst32[1] = o2 | (o3 << 16);
+            dst32[2] = p3 | (p4 << 16);
+            dst32[3] = o6 | (o7 << 16);
+            dst32[4] = o8 | (p7 << 16);
+            dst32 += 5;
         }
     }
 }
 
-
-__attribute__((optimize("unroll-loops")))
 static void blit_5to6(uint8_t *src, uint16_t *framebuffer) {
+    const uint16_t *pal = palette565;
     int w1_adjusted = NES_WIDTH - 4 - (crop_overscan_h ? 16 : 0);
-    int w2 = WIDTH;
     int h2 = GW_LCD_HEIGHT - (crop_overscan_v ? 16 : 0);
     int dst_x_offset = (WIDTH - 307) / 2 + (crop_overscan_h ? 9 : 0);
+    int src_x_offset = crop_overscan_h ? 8 : 0;
+    uint32_t y_offset = crop_overscan_v ? 8u : 0u;
 
-    int src_x_offset = (crop_overscan_h ? 8 : 0);
-    uint8_t y_offset = (crop_overscan_v ? 8 : 0);
-
-    // x 1.2
-    for (int y = y_offset; y < h2; y++) {
-        uint8_t  *src_row  = &src[y*NES_WIDTH+src_x_offset];
-        uint16_t *dest_row = &framebuffer[y * w2 + dst_x_offset];
+    /* 5 -> 6 filtered: 3 direct 32-bit posted writes per 5 source pixels */
+    for (int y = (int)y_offset; y < h2; y++) {
+        const uint8_t *src_row = &src[y * NES_WIDTH + src_x_offset];
+        uint16_t *dest_row = &framebuffer[y * WIDTH + dst_x_offset];
         int x_src = 0;
-        int x_dst = 0;
-        for (; x_src < w1_adjusted; x_src+=5, x_dst+=6) {
-            uint32_t b0 = palette_spaced_565[src_row[x_src]];
-            uint32_t b1 = palette_spaced_565[src_row[x_src+1]];
-            uint32_t b2 = palette_spaced_565[src_row[x_src+2]];
-            uint32_t b3 = palette_spaced_565[src_row[x_src+3]];
-            uint32_t b4 = palette_spaced_565[src_row[x_src+4]];
+        for (; x_src < w1_adjusted; x_src += 5, dest_row += 6) {
+            uint32_t p0 = pal[src_row[x_src]];
+            uint32_t p1 = pal[src_row[x_src + 1]];
+            uint32_t p2 = pal[src_row[x_src + 2]];
+            uint32_t p3 = pal[src_row[x_src + 3]];
+            uint32_t p4 = pal[src_row[x_src + 4]];
 
-            dest_row[x_dst]   = CONV(b0);
-            dest_row[x_dst+1] = CONV((b0+b1+b1+b1)>>2);
-            dest_row[x_dst+2] = CONV((b1+b2)>>1);
-            dest_row[x_dst+3] = CONV((b2+b3)>>1);
-            dest_row[x_dst+4] = CONV((b3+b3+b3+b4)>>2);
-            dest_row[x_dst+5] = CONV(b4);
+            uint32_t o1 = mix50_565(p1, mix50_565(p0, p1));
+            uint32_t o2 = mix50_565(p1, p2);
+            uint32_t o3 = mix50_565(p2, p3);
+            uint32_t o4 = mix50_565(p3, mix50_565(p3, p4));
+
+            uint32_t *d32 = (uint32_t *)dest_row;
+            d32[0] = p0 | (o1 << 16);
+            d32[1] = o2 | (o3 << 16);
+            d32[2] = o4 | (p4 << 16);
         }
-        // Last column, x_src=255
-        dest_row[x_dst] = palette565[src_row[x_src]];
+        dest_row[0] = pal[src_row[x_src]];
     }
 }
 
@@ -905,14 +932,36 @@ static bool crop_overscan_v_cb(odroid_dialog_choice_t *option, odroid_dialog_eve
     return event == ODROID_DIALOG_ENTER;
 }
 
-static bool fc_lowpower_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+static bool fc_power_profile_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+{
+    static const char *labels[3] = { "Auto Eco", "Max Batt", "Perf 280M" };
+    (void)repeat;
+    uint8_t p = odroid_settings_power_profile_get();
+    if (event == ODROID_DIALOG_NEXT) {
+        p = (p + 1) % 3;
+        odroid_settings_power_profile_set(p);
+    } else if (event == ODROID_DIALOG_PREV) {
+        p = (p + 2) % 3;
+        odroid_settings_power_profile_set(p);
+    }
+    strcpy(option->value, labels[p]);
+    return event == ODROID_DIALOG_ENTER;
+}
+
+static bool fc_audio_rate_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
 {
     (void)repeat;
-    if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_PREV) {
-        fc_lowpower_mode = !fc_lowpower_mode;
-        power_set_fc_lowpower(fc_lowpower_mode);
+    if (nes_is_mapper85) {
+        strcpy(option->value, "18kHz FM");
+        return event == ODROID_DIALOG_ENTER;
     }
-    strcpy(option->value, fc_lowpower_mode ? "224MHz" : "280MHz");
+    uint8_t r = odroid_settings_fc_audio_rate_get();
+    if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_PREV) {
+        r ^= 1;
+        odroid_settings_fc_audio_rate_set(r);
+        nes_rate_dirty = true;
+    }
+    strcpy(option->value, r ? "48kHz HQ" : "24kHz Eco");
     return event == ODROID_DIALOG_ENTER;
 }
 
@@ -1079,13 +1128,18 @@ int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slo
     uint8_t *gfx;
     int32_t ssize = 0;
 
-    uint32_t sndsamplerate = NES_FREQUENCY_48K;
+    uint32_t sndsamplerate = NES_FREQUENCY_24K;
     odroid_gamepad_state_t joystick;
 
     crop_overscan_v = false;
     crop_overscan_h = false;
+    nes_sound_muted_state = false;
+    nes_rate_dirty = false;
+    fc_hud_tick = 0;
+    fc_hud_buf[0] = '\0';
 
     lcd_clear_buffers();
+    common_emu_frame_loop_reset();
 
     if (start_paused) {
         common_emu_state.pause_after_frames = 2;
@@ -1105,11 +1159,16 @@ int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slo
 
     FCEUI_SetInput(0, SI_GAMEPAD, &fceu_joystick, 0);
 
-    // If mapper is 85 (with YM2413 FM sound), we have to use lower
-    // sample rate as STM32H7 CPU can't handle FM sound emulation at 48kHz
-    if ((gameInfo->type == GIT_CART) && (iNESCart.mapper == 85)) {
+    // If mapper is 85 (with YM2413 FM sound), use 18kHz; otherwise honor Eco 24kHz / HQ 48kHz
+    nes_is_mapper85 = (gameInfo->type == GIT_CART) && (iNESCart.mapper == 85);
+    if (nes_is_mapper85) {
         sndsamplerate = NES_FREQUENCY_18K;
+    } else {
+        sndsamplerate = odroid_settings_fc_audio_rate_get() ? NES_FREQUENCY_48K : NES_FREQUENCY_24K;
     }
+    nes_active_rate = sndsamplerate;
+
+    /* Initialize sound variables at active rate once so soundtsinc is valid before any LoadState */
     FCEUI_Sound(sndsamplerate);
     FCEUI_SetSoundVolume(150);
 
@@ -1126,8 +1185,12 @@ int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slo
         samplesPerFrame = sndsamplerate / 60;
     }
 
-    // Init Sound
+    // Init Sound (stays powered down with PLL2 OFF if volume == 0)
     audio_start_playing(samplesPerFrame);
+    if (odroid_audio_volume_get() == 0) {
+        nes_sound_muted_state = true;
+        FCEUI_Sound(0);
+    }
 
     AddExState(&gnw_save_data, ~0, 0, 0);
 
@@ -1163,15 +1226,10 @@ int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slo
     void _blit()
     {
         blit(nes_framebuffer, lcd_get_active_buffer());
-        if (fc_perf_hud) {
-            char hud[40];
-            uint32_t tot = cpumon_stats.busy_ms + cpumon_stats.sleep_ms;
-            uint32_t wfi = tot ? (cpumon_stats.sleep_ms * 100u) / tot : 0u;
-            snprintf(hud, sizeof(hud), "FC %s WFI:%lu%%",
-                     fc_lowpower_mode ? "224M" : "280M", (unsigned long)wfi);
-            odroid_overlay_draw_text(4, 0, 140, hud, C_GW_YELLOW, C_BLACK);
-        }
     }
+
+    /* Start FC smoothly at P2 160 MHz VOS2; Auto-DVFS settles to P0/P1 (64/88 MHz VOS3) */
+    common_emu_dvfs_reset(POWER_TIER_P2_144M);
 
     while(1) {
         odroid_dialog_choice_t options[] = {
@@ -1182,7 +1240,8 @@ int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slo
             {302, curr_lang->s_Crop_Horizontal_Overscan,crop_overscan_h_text,1,&crop_overscan_h_cb},
             {302, curr_lang->s_Disable_Sprite_Limit,sprite_limit_text,1,&sprite_limit_cb},
             {302, curr_lang->s_NES_CPU_OC,overclocking_text,1,&overclocking_cb},
-            {303, "Power Mode", fc_lowpower_text, 1, &fc_lowpower_cb},
+            {303, "Power Mode", fc_power_text, 1, &fc_power_profile_cb},
+            {305, "Audio Rate", fc_audio_rate_text, 1, &fc_audio_rate_cb},
             {304, "Perf HUD", fc_hud_text, 1, &fc_hud_cb},
             {302, curr_lang->s_NES_Eject_Insert_FDS,eject_insert_text,GameInfo->type == GIT_FDS ? 1 : -1,&fds_eject_cb},
             {302, curr_lang->s_NES_Swap_Side_FDS,next_disk_text,allow_swap_disk ? 1 : -1,&fds_side_swap_cb},
@@ -1197,19 +1256,76 @@ int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slo
         common_emu_input_loop(&joystick, options, &_blit);
         common_emu_input_loop_handle_turbo(&joystick);
 
+        /* Apply runtime 24kHz <-> 48kHz audio rate toggle cleanly */
+        if (nes_rate_dirty && !nes_is_mapper85) {
+            nes_rate_dirty = false;
+            nes_active_rate = odroid_settings_fc_audio_rate_get() ? NES_FREQUENCY_48K : NES_FREQUENCY_24K;
+            samplesPerFrame = nes_active_rate / (FSettings.PAL ? 50 : 60);
+            audio_set_configured_frequency(nes_active_rate);
+            audio_start_playing(samplesPerFrame);
+            FCEUI_Sound(nes_sound_muted_state ? 0 : nes_active_rate);
+        }
+
+        /* Sync FC zero-decode mute state with hardware volume/mute */
+        bool is_muted = common_emu_sound_loop_is_muted();
+        if (is_muted != nes_sound_muted_state) {
+            nes_sound_muted_state = is_muted;
+            FCEUI_Sound(is_muted ? 0 : nes_active_rate);
+        }
+
+        common_emu_clear_dwt_cycles();
+
         nesInputUpdate(&joystick);
 
-        FCEUI_Emulate(&gfx, &sound, &ssize, !drawFrame);
+        if (nes_sound_muted_state) {
+            /* Zero-decode mute: DoSQ1..DoPCM are Dummyfunc, skip FlushEmulateSound/SexyFilter */
+            FCEU_UpdateInput();
+#if CHEAT_CODES == 1
+            FCEU_ApplyPeriodicCheats();
+#endif
+            FCEUPPU_Loop(!drawFrame);
+            timestampbase += timestamp;
+            timestamp = 0;
+            sound_timestamp = 0;
+            gfx = drawFrame ? XBuf : NULL;
+            ssize = 0;
+        } else {
+            FCEUI_Emulate(&gfx, &sound, &ssize, !drawFrame);
+        }
 
         if (drawFrame)
         {
             _blit();
+        }
+
+        if (!nes_sound_muted_state) {
+            update_sound_nes(sound, ssize);
+        }
+
+        /* Capture true emu + blit + audio cycles BEFORE optional Perf HUD overlay so HUD never biases DVFS */
+        uint32_t busy_cycles = common_emu_get_dwt_cycles();
+
+        if (drawFrame) {
+            if (fc_perf_hud) {
+                if ((fc_hud_tick++ & 7u) == 0u || fc_hud_buf[0] == '\0') {
+                    const char *aud = nes_sound_muted_state ? "MUTE" :
+                                      (nes_active_rate == NES_FREQUENCY_48K ? "48k" :
+                                       (nes_active_rate == NES_FREQUENCY_24K ? "24k" : "18k"));
+                    snprintf(fc_hud_buf, sizeof(fc_hud_buf), "FC %uM V%u C:%u%% W:%u%% %s",
+                             (unsigned)power_get_sysclk_mhz(),
+                             (unsigned)power_get_vos_level(),
+                             (unsigned)common_emu_dvfs_get_busy_pct(),
+                             (unsigned)common_cpumon_get_wfi_pct(), aud);
+                }
+                odroid_overlay_draw_text(4, 0, (uint16_t)(strlen(fc_hud_buf) * 8u), fc_hud_buf, C_GW_YELLOW, C_BLACK);
+            }
             lcd_swap();
         }
 
-        update_sound_nes(sound,ssize);
-
         common_emu_sound_sync(false);
+
+        common_emu_dvfs_update(busy_cycles, !drawFrame, POWER_TIER_P0_64M,
+                               overclocking_type ? POWER_TIER_P4_280M : POWER_TIER_P3_224M);
     }
 
     return 0;

@@ -41,9 +41,11 @@ function print_usage {
 
 print_usage itcram   __ITCMRAM_LENGTH__
 cps1_itcm_sz=$(get_symbol _OVERLAY_CPS1_ITCM_SIZE)
+nes_itcm_sz=$(get_symbol _OVERLAY_NES_FCEU_ITCM_SIZE)
 itcm_core=$(get_section_length itcram)
 itcm_len=$(get_symbol __ITCMRAM_LENGTH__)
 echo -e "itcm_cps1\t$((itcm_core + cps1_itcm_sz)) / $itcm_len\t($((itcm_len - itcm_core - cps1_itcm_sz)) bytes free; overlay=$cps1_itcm_sz B)"
+echo -e "itcm_nes\t$((itcm_core + nes_itcm_sz)) / $itcm_len\t($((itcm_len - itcm_core - nes_itcm_sz)) bytes free; overlay=$nes_itcm_sz B)"
 
 # DTCRAM is a special case
 dtc_size=$(get_symbol __DTCMRAM_LENGTH__)

@@ -66,6 +66,11 @@ typedef struct persistent_config {
     uint8_t turbo_interval;      /* 0=30Hz, 1=20Hz, 2=15Hz (default), 3=10Hz, 4=6Hz */
     uint8_t fc_gametime_mode;    /* 0=Start/Select, 1=Turbo A/B Hold (Zelda default) */
     uint8_t cps1_gametime_mode;  /* 0=Auto(B3/AB)+T-A, 1=AB+T-A, 2=B3+T-A, 3=Turbo A/B */
+    uint8_t power_profile;       /* 0=Auto Eco, 1=Max Battery, 2=Performance (280M) */
+    uint8_t fc_audio_rate;       /* 0=24kHz Eco (default), 1=48kHz HQ */
+    uint8_t cps1_z80_mute_skip;  /* 0=Off, 1=On (skip Z80 when muted, default) */
+    uint8_t auto_dim_mode;       /* 0=Off, 1=30s, 2=60s (default) */
+    uint8_t ingame_sleep_mode;   /* 0=Off, 1=5m (default), 2=10m */
     uint8_t font;
     uint8_t lang;
     uint8_t startup_app;
@@ -90,7 +95,7 @@ typedef struct persistent_config {
 
 static const persistent_config_t persistent_config_default = {
     .magic = CONFIG_MAGIC,
-    .version = 9,
+    .version = 10,
 
     .backlight = ODROID_BACKLIGHT_LEVEL6,
     .start_action = ODROID_START_ACTION_RESUME,
@@ -102,6 +107,11 @@ static const persistent_config_t persistent_config_default = {
     .turbo_interval = 2,      // 15Hz (2f on / 2f off, NJEMU default)
     .fc_gametime_mode = 1,    // GAME/TIME = dedicated Famicom Turbo A/B Hold on Zelda
     .cps1_gametime_mode = 0,  // GAME = Auto(Btn3 or A+B), TIME = Turbo A Hold
+    .power_profile = 0,       // Auto Eco DVFS
+    .fc_audio_rate = 0,       // 24 kHz Eco default
+    .cps1_z80_mute_skip = 1,  // Skip CPS1 Z80 sound CPU when muted
+    .auto_dim_mode = 2,       // Auto-dim after 60s idle
+    .ingame_sleep_mode = 1,   // Auto save + Deep Sleep after 5m in-game idle
     .font = 0,
 #if CODEPAGE==12521
     .lang = 1,
@@ -329,6 +339,64 @@ uint8_t odroid_settings_cps1_gametime_mode_get(void)
 void odroid_settings_cps1_gametime_mode_set(uint8_t mode)
 {
     persistent_config_ram.cps1_gametime_mode = (mode > 3) ? 3 : mode;
+}
+
+uint8_t odroid_settings_power_profile_get(void)
+{
+    if (persistent_config_ram.power_profile > 2)
+        persistent_config_ram.power_profile = 0;
+    return persistent_config_ram.power_profile;
+}
+
+void odroid_settings_power_profile_set(uint8_t profile)
+{
+    persistent_config_ram.power_profile = (profile > 2) ? 2 : profile;
+}
+
+uint8_t odroid_settings_fc_audio_rate_get(void)
+{
+    if (persistent_config_ram.fc_audio_rate > 1)
+        persistent_config_ram.fc_audio_rate = 0;
+    return persistent_config_ram.fc_audio_rate;
+}
+
+void odroid_settings_fc_audio_rate_set(uint8_t rate)
+{
+    persistent_config_ram.fc_audio_rate = (rate > 1) ? 1 : rate;
+}
+
+uint8_t odroid_settings_cps1_z80_mute_skip_get(void)
+{
+    return persistent_config_ram.cps1_z80_mute_skip ? 1 : 0;
+}
+
+void odroid_settings_cps1_z80_mute_skip_set(uint8_t enable)
+{
+    persistent_config_ram.cps1_z80_mute_skip = enable ? 1 : 0;
+}
+
+uint8_t odroid_settings_auto_dim_get(void)
+{
+    if (persistent_config_ram.auto_dim_mode > 2)
+        persistent_config_ram.auto_dim_mode = 2;
+    return persistent_config_ram.auto_dim_mode;
+}
+
+void odroid_settings_auto_dim_set(uint8_t mode)
+{
+    persistent_config_ram.auto_dim_mode = (mode > 2) ? 2 : mode;
+}
+
+uint8_t odroid_settings_ingame_sleep_get(void)
+{
+    if (persistent_config_ram.ingame_sleep_mode > 2)
+        persistent_config_ram.ingame_sleep_mode = 1;
+    return persistent_config_ram.ingame_sleep_mode;
+}
+
+void odroid_settings_ingame_sleep_set(uint8_t mode)
+{
+    persistent_config_ram.ingame_sleep_mode = (mode > 2) ? 2 : mode;
 }
 
 

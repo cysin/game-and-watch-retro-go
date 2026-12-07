@@ -15,6 +15,7 @@
 #include "gw_lcd.h"
 #include "gw_buttons.h"
 #include "gw_flash.h"
+#include "common.h"
 #include "rg_rtc.h"
 #include "rg_i18n.h"
 #include "bitmaps.h"
@@ -453,6 +454,42 @@ static void handle_about_menu()
     }
 }
 
+static bool main_menu_power_profile_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+{
+    static const char * const labels[3] = { "Auto Eco", "Max Batt", "Perf 280M" };
+    (void)repeat;
+    uint8_t p = odroid_settings_power_profile_get();
+    if (event == ODROID_DIALOG_NEXT)      p = (uint8_t)((p + 1u) % 3u);
+    else if (event == ODROID_DIALOG_PREV) p = (uint8_t)((p + 2u) % 3u);
+    odroid_settings_power_profile_set(p);
+    strcpy(option->value, labels[p]);
+    return event == ODROID_DIALOG_ENTER;
+}
+
+static bool main_menu_auto_dim_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+{
+    static const char * const labels[3] = { "Off", "30s", "60s" };
+    (void)repeat;
+    uint8_t m = odroid_settings_auto_dim_get();
+    if (event == ODROID_DIALOG_NEXT)      m = (uint8_t)((m + 1u) % 3u);
+    else if (event == ODROID_DIALOG_PREV) m = (uint8_t)((m + 2u) % 3u);
+    odroid_settings_auto_dim_set(m);
+    strcpy(option->value, labels[m]);
+    return event == ODROID_DIALOG_ENTER;
+}
+
+static bool main_menu_ingame_sleep_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+{
+    static const char * const labels[3] = { "Off", "5m", "10m" };
+    (void)repeat;
+    uint8_t m = odroid_settings_ingame_sleep_get();
+    if (event == ODROID_DIALOG_NEXT)      m = (uint8_t)((m + 1u) % 3u);
+    else if (event == ODROID_DIALOG_PREV) m = (uint8_t)((m + 2u) % 3u);
+    odroid_settings_ingame_sleep_set(m);
+    strcpy(option->value, labels[m]);
+    return event == ODROID_DIALOG_ENTER;
+}
+
 static void handle_options_menu()
 {
     char font_value[16];
@@ -463,6 +500,9 @@ static void handle_options_menu()
     char colors_value[16];
     char lang_value[64];
     char ov_value[64];
+    char power_value[16];
+    char dim_value[8];
+    char isleep_value[8];
 
     odroid_dialog_choice_t choices[] = {
         ODROID_DIALOG_CHOICE_SEPARATOR,
@@ -473,8 +513,10 @@ static void handle_options_menu()
 #endif
         {0x0F0F0E0E, curr_lang->s_Colors, colors_value, 1, &colors_update_cb},
         ODROID_DIALOG_CHOICE_SEPARATOR,
+        {0, "Power Mode", power_value, 1, &main_menu_power_profile_cb},
+        {0, "Auto Dim", dim_value, 1, &main_menu_auto_dim_cb},
+        {0, "Game Sleep", isleep_value, 1, &main_menu_ingame_sleep_cb},
         {0, curr_lang->s_Idle_power_off, timeout_value, 1, &main_menu_timeout_cb},
-        ODROID_DIALOG_CHOICE_SEPARATOR,
         {0, curr_lang->s_CPU_Overclock, ov_value, 1, &main_menu_cpu_oc_cb},
 #if INTFLASH_BANK == 2
         {9, curr_lang->s_Reboot, (char *)curr_lang->s_Original_system, 1, NULL},
@@ -563,6 +605,11 @@ void retro_loop()
     // This will ensure that we can still catch the CPU during WFI
     update_debug_clock();
 
+    /* Main menu runs at P0 (64 MHz HSI, VOS3, PLL1 OFF) with PLL2 & speaker amp OFF */
+    power_set_tier(POWER_TIER_P0_64M);
+    common_power_note_activity();
+    uint32_t last_menu_redraw_s = 0;
+
     while (true)
     {
         wdog_refresh();
@@ -589,9 +636,21 @@ void retro_loop()
             }
 
             selected_tab_last = gui.selected;
+            last_menu_redraw_s = 0;
         }
 
         odroid_input_read_gamepad(&gui.joystick);
+
+        if (common_power_check_idle(gui.joystick.bitmask != 0, false))
+        {
+            /* First keypress after auto-dim restores backlight without triggering selection */
+            for (int i = 0; i < ODROID_INPUT_MAX; i++)
+                if (gui.joystick.values[i])
+                    last_key = i;
+            gui.idle_start = uptime_get();
+            last_menu_redraw_s = 0;
+            continue;
+        }
 
         if (idle_s > 0 && gui.joystick.bitmask == 0)
         {
@@ -699,11 +758,15 @@ void retro_loop()
             odroid_system_sleep();
         }
 
-        // Only redraw if we haven't changed the tab as it has to be initialized first.
-        // This will remove an empty frame when changing to a new and uninitialized tab.
+        // Only redraw when active, scrolling, or once per second for clock/battery update
         if (gui.selected == selected_tab_last)
         {
-            gui_redraw();
+            uint32_t now_s = uptime_get();
+            if (gui.joystick.bitmask != 0 || idle_s < 2 || now_s != last_menu_redraw_s)
+            {
+                gui_redraw();
+                last_menu_redraw_s = now_s;
+            }
         }
         /* Pace main menu to VBlank with __WFI() to dramatically reduce menu battery drain */
         if (gui.joystick.bitmask == 0)

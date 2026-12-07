@@ -21,6 +21,16 @@ void common_emu_sound_sync(bool use_nops);
 bool common_emu_sound_loop_is_muted();
 uint8_t common_emu_sound_get_volume();
 
+/* VBlank Auto-DVFS governor & idle backlight/auto-sleep helpers */
+void common_emu_dvfs_reset(power_tier_t initial_tier);
+void common_emu_dvfs_update(uint32_t busy_cycles, bool frame_skipped,
+                            power_tier_t min_tier, power_tier_t max_tier);
+uint8_t common_emu_dvfs_get_busy_pct(void);
+uint8_t common_emu_dvfs_get_raw_pct(void);
+uint8_t common_cpumon_get_wfi_pct(void);
+void common_power_note_activity(void);
+bool common_power_check_idle(bool has_input, bool allow_ingame_sleep);
+
 typedef struct {
     uint last_busy;
     uint busy_ms;

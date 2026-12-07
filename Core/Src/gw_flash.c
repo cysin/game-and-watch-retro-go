@@ -510,9 +510,10 @@ void OSPI_EnableMemoryMappedMode(void)
         Error_Handler();
     }
 
-    // Disable timeout counter for memory mapped mode
-    sMemMappedCfg.TimeOutActivation = HAL_OSPI_TIMEOUT_COUNTER_DISABLE;
-    sMemMappedCfg.TimeOutPeriod = 0;
+    // Enable hardware timeout counter (~5.5 us @ 93 MHz) so sequential OSPI bursts stay full-speed
+    // mid-frame while Macronix nCS releases HIGH (~15 uA standby) during __WFI() sleep & menus
+    sMemMappedCfg.TimeOutActivation = HAL_OSPI_TIMEOUT_COUNTER_ENABLE;
+    sMemMappedCfg.TimeOutPeriod = 512;
 
     // Enable memory mapped mode
     if (HAL_OSPI_MemoryMapped(flash.hospi, &sMemMappedCfg) != HAL_OK) {

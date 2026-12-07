@@ -625,9 +625,20 @@ $(BUILD_DIR)/core/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/
 	$(V)$(ECHO) [ CC core ] $(notdir $<)
 	$(V)$(CC) -c $(CFLAGS) -Wa,-a,-ad,-alms=$(BUILD_DIR)/core/$(notdir $(<:.c=.lst)) $< -o $@
 
+$(BUILD_DIR)/nes_fceu/ppu.o: Core/Src/porting/nes_fceu/fast_core/pputile.h
+NES_HOT_OBJS := $(BUILD_DIR)/nes_fceu/fceu-sound.o $(BUILD_DIR)/nes_fceu/fceu.o $(BUILD_DIR)/nes_fceu/fceu-cart.o $(BUILD_DIR)/nes_fceu/filter.o
+$(NES_HOT_OBJS): $(BUILD_DIR)/nes_fceu/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
+	$(V)$(ECHO) [ CC nes-hot ] $(notdir $<)
+	$(V)$(CC) -c $(CFLAGS) -O3 -fomit-frame-pointer $(NES_FCEU_C_INCLUDES) -Wno-sequence-point -Wno-parentheses -Wa,-a,-ad,-alms=$(BUILD_DIR)/nes_fceu/$(notdir $(<:.c=.lst)) $< -o $@
+
+NES_FAST_OBJS := $(BUILD_DIR)/nes_fceu/x6502.o $(BUILD_DIR)/nes_fceu/ppu.o $(BUILD_DIR)/nes_fceu/main_nes_fceu.o
+$(NES_FAST_OBJS): $(BUILD_DIR)/nes_fceu/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
+	$(V)$(ECHO) [ CC nes-fast ] $(notdir $<)
+	$(V)$(CC) -c $(CFLAGS) -O2 -fomit-frame-pointer $(NES_FCEU_C_INCLUDES) -Wno-sequence-point -Wno-parentheses -Wa,-a,-ad,-alms=$(BUILD_DIR)/nes_fceu/$(notdir $(<:.c=.lst)) $< -o $@
+
 $(BUILD_DIR)/nes_fceu/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
 	$(V)$(ECHO) [ CC nes-fceu ] $(notdir $<)
-	$(V)$(CC) -c $(CFLAGS) $(NES_FCEU_C_INCLUDES) -Wno-sequence-point -Wno-parentheses -Wa,-a,-ad,-alms=$(BUILD_DIR)/nes_fceu/$(notdir $(<:.c=.lst)) $< -o $@
+	$(V)$(CC) -c $(CFLAGS) -Os $(NES_FCEU_C_INCLUDES) -Wno-sequence-point -Wno-parentheses -Wa,-a,-ad,-alms=$(BUILD_DIR)/nes_fceu/$(notdir $(<:.c=.lst)) $< -o $@
 
 $(BUILD_DIR)/cps1/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
 	$(V)$(ECHO) [ CC cps1 ] $(notdir $<)

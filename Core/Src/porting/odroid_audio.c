@@ -13,16 +13,23 @@ static void update_speaker_amp(uint8_t level) {
 }
 
 void odroid_audio_init(int sample_rate) {
-    audio_set_frequency(sample_rate);
-    multisync_init();
     audio_level = odroid_settings_Volume_get();
-    update_speaker_amp(audio_level);
+    /* Defer PLL2/SAI1/amp power-up until an emulator calls audio_start_playing() with volume > 0 */
+    audio_set_configured_frequency(sample_rate);
+    audio_power_down();
 }
 
 void odroid_audio_volume_set(int level) {
     audio_level = level;
     odroid_settings_Volume_set(audio_level);
-    update_speaker_amp(audio_level);
+    if (audio_level == 0) {
+        audio_power_down();
+    } else {
+        audio_resume_if_needed();
+        if (audio_is_hw_active()) {
+            update_speaker_amp(audio_level);
+        }
+    }
 }
 
 int odroid_audio_volume_get() {

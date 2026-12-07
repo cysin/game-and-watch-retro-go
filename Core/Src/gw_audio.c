@@ -1,4 +1,5 @@
 #include "gw_audio.h"
+#include "odroid_audio.h"
 #ifdef SALEAE_DEBUG_SIGNALS
 #include <gw_debug.h>
 #endif
@@ -19,6 +20,10 @@ dma_transfer_state_t dma_state;
 uint32_t dma_counter;
 
 static uint16_t audiobuffer_length = AUDIO_BUFFER_LENGTH;
+static uint32_t audio_current_frequency = AUDIO_SAMPLE_RATE;
+static bool audio_hw_active = false;
+static bool audio_dma_requested = false;
+static bool audio_menu_paused = false;
 
 void HAL_SAI_TxHalfCpltCallback(SAI_HandleTypeDef *hsai) {
 #ifdef SALEAE_DEBUG_SIGNALS
@@ -36,10 +41,21 @@ void HAL_SAI_TxCpltCallback(SAI_HandleTypeDef *hsai) {
     dma_state = DMA_TRANSFER_STATE_TC;
 }
 
+void audio_set_configured_frequency(uint32_t frequency) {
+    audio_current_frequency = frequency;
+}
+
+bool audio_is_hw_active(void) {
+    return audio_hw_active;
+}
+
 /* set audio frequency  */
 void audio_set_frequency(uint32_t frequency) {
     // (re)config PLL2 and SAI
     RCC_PeriphCLKInitTypeDef PeriphClkInitStruct = {0};
+    audio_current_frequency = frequency;
+    __HAL_RCC_DMA1_CLK_ENABLE();
+    __HAL_RCC_SAI1_CLK_ENABLE();
 
     if (frequency == 12000) {
         // MCLK = 8, target = 12000, realized = 12000, error = 0.00%
@@ -113,7 +129,6 @@ void audio_set_frequency(uint32_t frequency) {
 
     PeriphClkInitStruct.PeriphClockSelection = RCC_PERIPHCLK_SAI1;
     PeriphClkInitStruct.Sai1ClockSelection = RCC_SAI1CLKSOURCE_PLL2;
-    PeriphClkInitStruct.AdcClockSelection = RCC_ADCCLKSOURCE_PLL2;
 
     PeriphClkInitStruct.PLL2.PLL2Q = 2;
     PeriphClkInitStruct.PLL2.PLL2R = 5;
@@ -172,15 +187,86 @@ void audio_set_buffer_length(uint16_t length) {
     audiobuffer_length = length;
 }
 
-void audio_start_playing(uint16_t length) {
+void audio_power_down(void) {
+    /* Power down MAX98357A speaker amp (PE3 LOW) immediately */
+    HAL_GPIO_WritePin(GPIO_Speaker_enable_GPIO_Port, GPIO_Speaker_enable_Pin, GPIO_PIN_RESET);
+
+    if (audio_hw_active) {
+        audio_clear_buffers();
+        HAL_SAI_DMAStop(&hsai_BlockA1);
+        audio_hw_active = false;
+    }
+
+    /* Gate SAI1 and DMA1 clocks and CSleep audio clocks */
+    __HAL_RCC_SAI1_CLK_DISABLE();
+    __HAL_RCC_DMA1_CLK_DISABLE();
+    power_set_audio_csleep_clocks(false);
+
+    /* Power off PLL2 completely (ADC1 uses CLKP/4 = 16 MHz, so nothing else needs PLL2) */
+    if (RCC->CR & RCC_CR_PLL2ON) {
+        __HAL_RCC_PLL2_DISABLE();
+        uint32_t t0 = HAL_GetTick();
+        while ((RCC->CR & RCC_CR_PLL2RDY) && ((HAL_GetTick() - t0) < 10U)) {
+            __NOP();
+        }
+    }
+
+    /* Restore centered LTDC PLL3FRACN for exact 60/50 Hz VBlank pacing while muted */
+    lcd_set_pll_fracn(GW_LCD_PLL_FRACN_CENTER);
+}
+
+void audio_power_up(void) {
+    if (audio_hw_active || !audio_dma_requested || audio_menu_paused) {
+        return;
+    }
+
     audio_clear_buffers();
-    audio_set_buffer_length(length);
+    audio_set_frequency(audio_current_frequency);
+    multisync_init();
+    power_set_audio_csleep_clocks(true);
+
     // Initial sync of LCD clock & audio clock to aid a faster multisync
     lcd_wait_for_reload();
     HAL_SAI_Transmit_DMA(&hsai_BlockA1, (uint8_t *) audiobuffer_dma, audiobuffer_length * 2);
+    audio_hw_active = true;
+
+    /* Enable speaker amp only after DMA is streaming silence (zero pop) */
+    HAL_GPIO_WritePin(GPIO_Speaker_enable_GPIO_Port, GPIO_Speaker_enable_Pin, GPIO_PIN_SET);
+}
+
+void audio_resume_if_needed(void) {
+    if (audio_dma_requested && !audio_menu_paused && !audio_hw_active) {
+        audio_power_up();
+    }
+}
+
+void audio_set_menu_pause(bool paused) {
+    audio_menu_paused = paused;
+    if (paused) {
+        audio_power_down();
+    } else if (audio_dma_requested && odroid_audio_volume_get() > 0) {
+        audio_power_up();
+    }
+}
+
+void audio_start_playing(uint16_t length) {
+    audio_set_buffer_length(length);
+    audio_dma_requested = true;
+    audio_menu_paused = false;
+
+    if (odroid_audio_volume_get() == 0) {
+        audio_power_down();
+    } else {
+        if (audio_hw_active) {
+            HAL_SAI_DMAStop(&hsai_BlockA1);
+            audio_hw_active = false;
+        }
+        audio_power_up();
+    }
 }
 
 void audio_stop_playing() {
-    audio_clear_buffers();
-    HAL_SAI_DMAStop(&hsai_BlockA1);
+    audio_dma_requested = false;
+    audio_menu_paused = false;
+    audio_power_down();
 }

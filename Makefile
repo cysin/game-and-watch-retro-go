@@ -304,9 +304,9 @@ fceumm-go/src/cheat.c \
 fceumm-go/src/fceu-cart.c \
 fceumm-go/src/fceu-endian.c \
 fceumm-go/src/fceu-memory.c \
-fceumm-go/src/fceu-sound.c \
+Core/Src/porting/nes_fceu/fast_core/fceu-sound.c \
 fceumm-go/src/fceu-state.c \
-fceumm-go/src/fceu.c \
+Core/Src/porting/nes_fceu/fast_core/fceu.c \
 fceumm-go/src/fds.c \
 fceumm-go/src/fds_apu.c \
 fceumm-go/src/filter.c \
@@ -316,9 +316,9 @@ fceumm-go/src/input.c \
 fceumm-go/src/md5.c \
 fceumm-go/src/nsf.c \
 fceumm-go/src/palette.c \
-fceumm-go/src/ppu.c \
+Core/Src/porting/nes_fceu/fast_core/ppu.c \
 fceumm-go/src/video.c \
-fceumm-go/src/x6502.c
+Core/Src/porting/nes_fceu/fast_core/x6502.c
 
 CPS1_C_SOURCES = \
 Core/Src/porting/cps1/main_cps1.c \
@@ -362,7 +362,7 @@ include Makefile.common
 
 $(BUILD_DIR)/$(TARGET)_extflash.bin: $(BUILD_DIR)/$(TARGET).elf | $(BUILD_DIR)
 	$(V)$(ECHO) [ BIN ] $(notdir $@)
-	$(V)$(BIN) -j ._itcram_hot -j ._ram_exec -j ._extflash -j .overlay_nes_fceu -j .overlay_cps1 $< $(BUILD_DIR)/$(TARGET)_extflash.bin
+	$(V)$(BIN) -j ._itcram_hot -j ._ram_exec -j ._extflash -j .overlay_nes_fceu_itcm -j .overlay_nes_fceu -j .overlay_cps1 $< $(BUILD_DIR)/$(TARGET)_extflash.bin
 
 $(BUILD_DIR)/$(TARGET)_intflash.bin: $(BUILD_DIR)/$(TARGET).elf | $(BUILD_DIR)
 	$(V)$(ECHO) [ BIN ] $(notdir $@)

@@ -78,6 +78,8 @@ typedef struct {
 
 void odroid_display_init();
 void odroid_display_deinit();
+void odroid_display_set_dimmed(bool dimmed);
+bool odroid_display_is_dimmed(void);
 void odroid_display_drain_spi();
 void odroid_display_write(short left, short top, short width, short height, const uint16_t* bufferLE);
 void odroid_display_write_rect(short left, short top, short width, short height, short stride, const uint16_t* bufferLE);

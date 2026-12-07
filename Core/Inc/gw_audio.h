@@ -21,6 +21,12 @@ extern dma_transfer_state_t dma_state;
 extern uint32_t dma_counter;
 
 void audio_set_frequency(uint32_t frequency);
+void audio_set_configured_frequency(uint32_t frequency);
+void audio_power_down(void);
+void audio_power_up(void);
+void audio_set_menu_pause(bool paused);
+void audio_resume_if_needed(void);
+bool audio_is_hw_active(void);
 uint16_t audio_get_buffer_length(void);
 uint16_t audio_get_buffer_size(void);
 int16_t *audio_get_active_buffer(void);

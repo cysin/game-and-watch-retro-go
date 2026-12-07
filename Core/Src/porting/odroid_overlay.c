@@ -35,6 +35,7 @@ int odroid_overlay_game_menu(odroid_dialog_choice_t *extra_options, void_callbac
 #include "bitmaps/font_basic.h"
 #include "gw_lcd.h"
 #include "gw_multisync.h"
+#include "common.h"
 #include "odroid_system.h"
 #include "odroid_overlay.h"
 #include "main.h"
@@ -698,11 +699,34 @@ int odroid_overlay_dialog(const char *header, odroid_dialog_choice_t *options, i
         lcd_swap();
     }
 
+    bool dirty = true;
+    uint32_t last_tick_s = uptime_get();
+    bool allow_sleep = (odroid_system_get_app()->id != 0);
+
     while (1)
     {
-        _repaint();
+        uint32_t now_s = uptime_get();
+        if (now_s != last_tick_s) {
+            last_tick_s = now_s;
+            dirty = true; /* Refresh clock/battery once per second */
+        }
+
+        if (dirty) {
+            _repaint();
+            dirty = false;
+        } else {
+            wdog_refresh();
+            lcd_wait_for_vblank();
+        }
 
         odroid_input_read_gamepad(&joystick);
+
+        if (common_power_check_idle(joystick.bitmask != 0, allow_sleep)) {
+            /* First keypress after auto-dim restores backlight cleanly without activating item */
+            debounce = true;
+            dirty = true;
+            continue;
+        }
 
         // Ignore all buttons until all buttons are released once (only on entry)
         if (debounce && !odroid_input_key_is_pressed(ODROID_INPUT_ANY)) {
@@ -718,12 +742,14 @@ int odroid_overlay_dialog(const char *header, odroid_dialog_choice_t *options, i
                 last_key = ODROID_INPUT_UP;
                 sel = odroid_overlay_dialog_find_next_item(options, options_count, sel, -1);
                 repeat++;
+                dirty = true;
             }
             else if (joystick.values[ODROID_INPUT_DOWN]) // G&W DOWN button
             {
                 last_key = ODROID_INPUT_DOWN;
                 sel = odroid_overlay_dialog_find_next_item(options, options_count, sel, 1);
                 repeat++;
+                dirty = true;
             }
             else if (joystick.values[ODROID_INPUT_B]) // G&W B button
             {
@@ -770,6 +796,7 @@ int odroid_overlay_dialog(const char *header, odroid_dialog_choice_t *options, i
             else if (joystick.values[ODROID_INPUT_POWER]) // G&W POWER button
             {
                 sel = -1;
+                power_set_tier(POWER_TIER_P4_280M);
 #if OFF_SAVESTATE == 1
                 // Slot 1 is a common slot used only for power off/power on
                 odroid_system_emu_save_state(1);
@@ -791,6 +818,7 @@ int odroid_overlay_dialog(const char *header, odroid_dialog_choice_t *options, i
                         select = options[sel].update_cb(&options[sel], ODROID_DIALOG_PREV, repeat);
                     }
                     repeat++;
+                    dirty = true;
                 }
                 else if (joystick.values[ODROID_INPUT_RIGHT]) // G&W RIGHT button
                 {
@@ -800,6 +828,7 @@ int odroid_overlay_dialog(const char *header, odroid_dialog_choice_t *options, i
                         select = options[sel].update_cb(&options[sel], ODROID_DIALOG_NEXT, repeat);
                     }
                     repeat++;
+                    dirty = true;
                 }
                 else if (joystick.values[ODROID_INPUT_A]) // G&W A button
                 {
@@ -810,6 +839,7 @@ int odroid_overlay_dialog(const char *header, odroid_dialog_choice_t *options, i
                     }
                     else
                         select = true;
+                    dirty = true;
                 }
 
                 if (select)
@@ -829,13 +859,18 @@ int odroid_overlay_dialog(const char *header, odroid_dialog_choice_t *options, i
         }
     }
 
-    // Keep paint loop running until the button is released
+    // Wait cleanly in __WFI until the button is released (no 60FPS darken spin)
     int tmp_sel = sel;
     sel = last_sel;
-    do {
-        odroid_input_read_gamepad(&joystick);
+    if (dirty) {
         _repaint();
-    } while (joystick.values[last_key] == 1);
+    }
+    while (last_key >= 0) {
+        odroid_input_read_gamepad(&joystick);
+        if (!joystick.values[last_key]) break;
+        wdog_refresh();
+        lcd_wait_for_vblank();
+    }
     sel = tmp_sel;
 
     return sel < 0 ? sel : options[sel].id;
@@ -1478,7 +1513,11 @@ int odroid_overlay_game_menu(odroid_dialog_choice_t *extra_options, void_callbac
         }
     }
 
+    power_tier_t prev_tier = power_get_tier();
     odroid_audio_mute(true);
+    audio_set_menu_pause(true);
+    /* Drop to P0 (64 MHz HSI, VOS3, PLL1 OFF) while sitting in the pause menu */
+    power_set_tier(POWER_TIER_P0_64M);
 
     int r = odroid_overlay_dialog(curr_lang->s_Retro_Go_options, choices, 0, &_repaint);
 
@@ -1488,13 +1527,16 @@ int odroid_overlay_game_menu(odroid_dialog_choice_t *extra_options, void_callbac
     switch (r)
     {
     case 10:
+        power_set_tier(POWER_TIER_P4_280M);
         odroid_system_emu_save_state(0);
         break;
     case 20:
+        power_set_tier(POWER_TIER_P4_280M);
         odroid_system_emu_save_state(0);
         odroid_system_switch_app(0);
         break;
     case 30:
+        power_set_tier(POWER_TIER_P4_280M);
         odroid_system_emu_load_state(0);
         break; // TODO: Reload emulator?
     case 40:
@@ -1512,6 +1554,7 @@ int odroid_overlay_game_menu(odroid_dialog_choice_t *extra_options, void_callbac
         break;
 #endif
     case 90:
+        power_set_tier(POWER_TIER_P4_280M);
 #if OFF_SAVESTATE == 1
         // Slot 1 is a common slot used only for power off/power on
         odroid_system_emu_save_state(1);
@@ -1528,6 +1571,8 @@ int odroid_overlay_game_menu(odroid_dialog_choice_t *extra_options, void_callbac
     // Required to reset the timestamps (we don't run a background stats task)
     (void)odroid_system_get_stats();
 
+    power_set_tier(prev_tier);
+    audio_set_menu_pause(false);
     odroid_audio_mute(false);
 
     return r;

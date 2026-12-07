@@ -6,6 +6,7 @@
 
 static const uint8_t backlightLevels[] = {128, 130, 133, 139, 149, 162, 178, 198, 222, 255};
 static odroid_display_backlight_t backlightLevel = ODROID_BACKLIGHT_LEVEL6;
+static bool display_dimmed = false;
 static odroid_display_rotation_t rotationMode = ODROID_DISPLAY_ROTATION_OFF;
 static odroid_display_scaling_t scalingMode = ODROID_DISPLAY_SCALING_FULL;
 static odroid_display_filter_t filterMode = ODROID_DISPLAY_FILTER_SHARP;
@@ -48,8 +49,27 @@ void odroid_display_set_backlight(odroid_display_backlight_t level)
     assert(level >= ODROID_BACKLIGHT_LEVEL0 && level < ODROID_BACKLIGHT_LEVEL_COUNT);
 
     backlightLevel = level;
+    display_dimmed = false;
     lcd_backlight_set(backlightLevels[level]);
     odroid_settings_Backlight_set(level);
+}
+
+void odroid_display_set_dimmed(bool dimmed)
+{
+    if (dimmed == display_dimmed) {
+        return;
+    }
+    display_dimmed = dimmed;
+    if (dimmed) {
+        lcd_backlight_set(backlightLevels[ODROID_BACKLIGHT_LEVEL0]);
+    } else {
+        lcd_backlight_set(backlightLevels[backlightLevel]);
+    }
+}
+
+bool odroid_display_is_dimmed(void)
+{
+    return display_dimmed;
 }
 
 odroid_display_scaling_t odroid_display_get_scaling_mode(void)
