@@ -57,6 +57,9 @@ void cps1_run_frame(uint16_t *lcd_fb, int render_video,
                     int16_t *audio_out, int audio_samples,
                     const cps1_input_t *inp, cps1_display_mode_t disp_mode);
 void cps1_set_z80_mute_skip(int enable);
+void    cps1_set_dip(int bank, uint8_t val);
+uint8_t cps1_get_dip(int bank);
+void    cps1_get_default_dips(uint8_t out[3]);
 
 /* Hardware queries (read from active .cps1x header) */
 int         cps1_audio_rate(void);      /* 24000 (QSound) or 22050 (YM2151+OKI) */

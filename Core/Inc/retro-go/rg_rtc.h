@@ -8,9 +8,14 @@ extern "C" {
 #endif
 
 /* Includes ------------------------------------------------------------------*/
+#include <stddef.h>
+#include <stdint.h>
 #include <time.h>
 
 /* Exported functions prototypes ---------------------------------------------*/
+
+uint32_t rg_rtc_pack_now(void);
+void rg_rtc_format_packed(uint32_t packed, char *buf, size_t len);
 
 // Getters
 uint8_t GW_GetCurrentHour(void);

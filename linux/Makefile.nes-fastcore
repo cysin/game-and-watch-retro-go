@@ -1,0 +1,98 @@
+CC ?= gcc
+BUILD = build/nes_fastcore
+
+CFLAGS = -O2 -ffunction-sections -fdata-sections -Wall \
+         -Wno-unused-variable -Wno-unused-function -Wno-misleading-indentation \
+         -Wno-parentheses -Wno-format -Wno-pointer-to-int-cast -Wno-unused-but-set-variable \
+         -DIS_LITTLE_ENDIAN -D__LIBRETRO__ -DFCEU_VERSION_NUMERIC=9813 -DFCEU_LOW_RAM \
+         -DTARGET_GNW -DNO_EMBEDDED_SAMPLES \
+         -I$(BUILD) \
+         -I. \
+         -I./nes-fceumm \
+         -I../Core/Inc/porting/nes_fceu \
+         -I../fceumm-go/src \
+         -I../fceumm-go/src/boards \
+         -I../fceumm-go/src/drivers/libretro/libretro-common/include
+LDFLAGS = -Wl,--gc-sections -lm
+
+COMMON_SRCS = \
+	test_nes_fastcore.c \
+	crc32.c \
+	../fceumm-go/src/cheat.c \
+	../fceumm-go/src/fceu-endian.c \
+	../fceumm-go/src/fceu-memory.c \
+	../fceumm-go/src/fceu-state.c \
+	../fceumm-go/src/filter.c \
+	../fceumm-go/src/general.c \
+	../fceumm-go/src/input.c \
+	../fceumm-go/src/palette.c \
+	../fceumm-go/src/video.c \
+	../fceumm-go/src/boards/datalatch.c \
+	../fceumm-go/src/drivers/libretro/libretro-common/streams/memory_stream.c
+
+STOCK_SRCS = $(COMMON_SRCS) \
+	../fceumm-go/src/fceu-cart.c \
+	../fceumm-go/src/fceu-sound.c \
+	../fceumm-go/src/fceu.c \
+	../fceumm-go/src/ines.c \
+	../fceumm-go/src/md5.c \
+	../fceumm-go/src/ppu.c \
+	../fceumm-go/src/x6502.c \
+	../fceumm-go/src/boards/mmc1.c \
+	../fceumm-go/src/boards/mmc3.c \
+	../fceumm-go/src/boards/mmc5.c \
+	../fceumm-go/src/boards/vrc2and4.c
+
+FAST_SRCS = $(COMMON_SRCS) \
+	../Core/Src/porting/nes_fceu/fast_core/fceu-cart.c \
+	../Core/Src/porting/nes_fceu/fast_core/fceu-sound.c \
+	../Core/Src/porting/nes_fceu/fast_core/fceu.c \
+	../Core/Src/porting/nes_fceu/fast_core/ines.c \
+	../Core/Src/porting/nes_fceu/fast_core/ppu.c \
+	../Core/Src/porting/nes_fceu/fast_core/x6502.c \
+	../Core/Src/porting/nes_fceu/fast_core/mmc1.c \
+	../Core/Src/porting/nes_fceu/fast_core/mmc3.c \
+	../Core/Src/porting/nes_fceu/fast_core/vrc2and4.c
+
+all: $(BUILD)/nes_stock_runner $(BUILD)/nes_fast_runner
+
+$(BUILD)/build/mappers.h:
+	@mkdir -p $(BUILD)/build
+	@printf '#define ENABLE_EMULATOR_NES 1\n' > $(BUILD)/build/config.h
+	@printf '#define NES_MAPPER_000\n#define NES_MAPPER_001\n#define NES_MAPPER_002\n#define NES_MAPPER_004\n#define NES_MAPPER_023\n' > $@
+
+$(BUILD)/nes_stock_runner: $(STOCK_SRCS) $(BUILD)/build/mappers.h
+	$(CC) $(CFLAGS) -DSTOCK_RUNNER -o $@ $(STOCK_SRCS) $(LDFLAGS)
+
+$(BUILD)/nes_fast_runner: $(FAST_SRCS) $(BUILD)/build/mappers.h
+	$(CC) $(CFLAGS) -o $@ $(FAST_SRCS) $(LDFLAGS)
+
+TEST_ROMS = \
+	"../roms/nes/Contra (U) [!].invincible.nes" \
+	"../roms/nes/Mario Bros..nes" \
+	"../roms/nes/Double Dragon II - The Revenge (U) (PRG1) [!].nes" \
+	"../roms/nes/Crisis Force (J).invincible.nes" \
+	"../roms/nes/POW-invincible.nes"
+
+test: all
+	@echo "=== FC fast_core vs stock fceumm-go Bit-Exact Parity Test ==="
+	@set -e; \
+	for rom in $(TEST_ROMS); do \
+		if [ ! -f "$$rom" ]; then echo "[SKIP] $$rom"; continue; fi; \
+		name=$$(basename "$$rom"); \
+		s=$$($(BUILD)/nes_stock_runner "$$rom" 180 | tail -n 1); \
+		f=$$($(BUILD)/nes_fast_runner  "$$rom" 180 | tail -n 1); \
+		if [ "$$s" != "$$f" ]; then \
+			echo "[FAIL] $$name"; \
+			echo "  stock: $$s"; \
+			echo "  fast:  $$f"; \
+			exit 1; \
+		fi; \
+		echo "[PASS] $$name -> $$f"; \
+	done
+	@echo "=== ALL FC PARITY TESTS PASSED ==="
+
+clean:
+	rm -rf $(BUILD)
+
+.PHONY: all test clean

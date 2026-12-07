@@ -11,51 +11,16 @@
 #include "rg_emulators.h"
 #include "gui.h"
 #include "githash.h"
-#include "main.h"
 #include "gw_lcd.h"
 #include "gw_buttons.h"
 #include "gw_flash.h"
 #include "common.h"
 #include "rg_rtc.h"
 #include "rg_i18n.h"
+#include "rg_ui_njemu.h"
+#include "emu_interface.h"
+#include "gw_input.h"
 #include "bitmaps.h"
-
-#if !defined(COVERFLOW)
-#define COVERFLOW 0
-#endif /* COVERFLOW */
-
-static bool main_menu_cpu_oc_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    int cpu_oc = oc_level_gets();
-    if (event == ODROID_DIALOG_PREV) {
-        if (cpu_oc > 0)
-            cpu_oc--;
-        else
-            cpu_oc = 2;
-        oc_level_set(cpu_oc);
-        odroid_settings_cpu_oc_level_set(cpu_oc);
-    }
-    else if (event == ODROID_DIALOG_NEXT) {
-        if (cpu_oc < 2)
-            cpu_oc++;
-        else
-            cpu_oc = 0;
-        oc_level_set(cpu_oc);
-        odroid_settings_cpu_oc_level_set(cpu_oc);
-    }
-    switch (cpu_oc) {
-    case 1:
-        sprintf(option->value, "%s", curr_lang->s_CPU_Overclock_1);
-        break;
-    case 2:
-        sprintf(option->value, "%s", curr_lang->s_CPU_Overclock_2);
-        break;
-    default:
-        sprintf(option->value, "%s", curr_lang->s_CPU_Overclock_0);
-        break;
-    }
-    return event == ODROID_DIALOG_ENTER;
-}
 
 static bool main_menu_timeout_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
 {
@@ -77,39 +42,6 @@ static bool main_menu_timeout_cb(odroid_dialog_choice_t *option, odroid_dialog_e
     sprintf(option->value, "%d %s", odroid_settings_MainMenuTimeoutS_get() / TIMEOUT_STEP, curr_lang->s_Minute);
     return event == ODROID_DIALOG_ENTER;
 }
-
-
-#if COVERFLOW != 0
-
-static bool theme_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    const char *GW_Themes[] = {curr_lang->s_Theme_sList, curr_lang->s_Theme_CoverV, curr_lang->s_Theme_CoverH, curr_lang->s_Theme_CoverLightH, curr_lang->s_Theme_CoverLightV};
-    int8_t theme = odroid_settings_theme_get();
-
-    if (event == ODROID_DIALOG_PREV)
-    {
-        if (theme > 0)
-            odroid_settings_theme_set(--theme);
-        else
-        {
-            theme = 4;
-            odroid_settings_theme_set(4);
-        }
-    }
-    else if (event == ODROID_DIALOG_NEXT)
-    {
-        if (theme < 4)
-            odroid_settings_theme_set(++theme);
-        else
-        {
-            theme = 0;
-            odroid_settings_theme_set(0);
-        }
-    }
-    sprintf(option->value, "%s", (char *)GW_Themes[theme]);
-    return event == ODROID_DIALOG_ENTER;
-}
-#endif
 
 static bool colors_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
 {
@@ -160,26 +92,6 @@ static bool font_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t
     }
     curr_font = font;
     sprintf(option->value, "%d/%d", font + 1, gui_font_count);
-    return event == ODROID_DIALOG_ENTER;
-}
-
-
-static bool lang_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    int8_t lang = odroid_settings_lang_get();
-
-    if (event == ODROID_DIALOG_PREV)
-    {
-        lang = odroid_settings_get_prior_lang(lang);
-        odroid_settings_lang_set(lang);
-    }
-    else if (event == ODROID_DIALOG_NEXT)
-    {
-        lang = odroid_settings_get_next_lang(lang);
-        odroid_settings_lang_set(lang);
-    }
-    curr_lang = (lang_t *)gui_lang[lang];
-    sprintf(option->value, "%s", curr_lang->s_LangName);
     return event == ODROID_DIALOG_ENTER;
 }
 
@@ -282,28 +194,10 @@ bool date_display_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event
     return event == ODROID_DIALOG_ENTER;
 }
 
-static inline bool tab_enabled(tab_t *tab)
-{
-    int disabled_tabs = 0;
-
-    if (gui.show_empty)
-        return true;
-
-    // If all tabs are disabled then we always return true, otherwise it's an endless loop
-    for (int i = 0; i < gui.tabcount; ++i)
-        if (gui.tabs[i]->initialized && gui.tabs[i]->is_empty)
-            disabled_tabs++;
-
-    return (disabled_tabs == gui.tabcount) || (tab->initialized && !tab->is_empty);
-}
-
 #if INTFLASH_BANK == 2
 void soft_reset_do(void)
 {
-    *((uint32_t *)0x2001FFF8) = 0x544F4F42; // "BOOT"
-    *((uint32_t *)0x2001FFFC) = 0x08000000; // vector table
-
-    NVIC_SystemReset();
+    gw_reboot_to_bank(0x08000000U);
 }
 #endif
 
@@ -418,7 +312,7 @@ static void handle_debug_menu()
     odroid_settings_commit();
 }
 
-static void handle_about_menu()
+static void handle_about_menu(void)
 {
     odroid_dialog_choice_t choices[] = {
             {-1, curr_lang->s_Version, GIT_HASH, 0, NULL},
@@ -454,18 +348,6 @@ static void handle_about_menu()
     }
 }
 
-static bool main_menu_power_profile_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    static const char * const labels[3] = { "Auto Eco", "Max Batt", "Perf 280M" };
-    (void)repeat;
-    uint8_t p = odroid_settings_power_profile_get();
-    if (event == ODROID_DIALOG_NEXT)      p = (uint8_t)((p + 1u) % 3u);
-    else if (event == ODROID_DIALOG_PREV) p = (uint8_t)((p + 2u) % 3u);
-    odroid_settings_power_profile_set(p);
-    strcpy(option->value, labels[p]);
-    return event == ODROID_DIALOG_ENTER;
-}
-
 static bool main_menu_auto_dim_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
 {
     static const char * const labels[3] = { "Off", "30s", "60s" };
@@ -490,16 +372,35 @@ static bool main_menu_ingame_sleep_cb(odroid_dialog_choice_t *option, odroid_dia
     return event == ODROID_DIALOG_ENTER;
 }
 
+static void handle_options_menu(void);
+static void handle_time_menu(void);
+
+static void handle_system_menu(void)
+{
+    odroid_dialog_choice_t choices[] = {
+        {1, "Display & Power Settings", "", 1, NULL},
+        {2, "Date & Time Setup",        "", 1, NULL},
+        {3, "About & Hardware Debug",   "", 1, NULL},
+#if INTFLASH_BANK == 2
+        ODROID_DIALOG_CHOICE_SEPARATOR,
+        {9, "Reboot to Zelda Stock OS", "", 1, NULL},
+#endif
+        ODROID_DIALOG_CHOICE_LAST
+    };
+    int r = odroid_overlay_dialog("System Menu", choices, 0, &gui_redraw_callback);
+    if (r == 1)      handle_options_menu();
+    else if (r == 2) handle_time_menu();
+    else if (r == 3) handle_about_menu();
+#if INTFLASH_BANK == 2
+    else if (r == 9) soft_reset_do();
+#endif
+}
+
 static void handle_options_menu()
 {
     char font_value[16];
     char timeout_value[16];
-#if COVERFLOW != 0
-    char theme_value[16];
-#endif
     char colors_value[16];
-    char lang_value[64];
-    char ov_value[64];
     char power_value[16];
     char dim_value[8];
     char isleep_value[8];
@@ -507,17 +408,12 @@ static void handle_options_menu()
     odroid_dialog_choice_t choices[] = {
         ODROID_DIALOG_CHOICE_SEPARATOR,
         {0, curr_lang->s_Font, font_value, 1, &font_update_cb},
-        {0, curr_lang->s_LangUI, lang_value, 1, &lang_update_cb},
-#if COVERFLOW != 0
-        {0, curr_lang->s_Theme_Title, theme_value, 1, &theme_update_cb},
-#endif
         {0x0F0F0E0E, curr_lang->s_Colors, colors_value, 1, &colors_update_cb},
         ODROID_DIALOG_CHOICE_SEPARATOR,
-        {0, "Power Mode", power_value, 1, &main_menu_power_profile_cb},
+        {0, "Power Mode", power_value, 1, &common_emu_power_profile_cb},
         {0, "Auto Dim", dim_value, 1, &main_menu_auto_dim_cb},
         {0, "Game Sleep", isleep_value, 1, &main_menu_ingame_sleep_cb},
         {0, curr_lang->s_Idle_power_off, timeout_value, 1, &main_menu_timeout_cb},
-        {0, curr_lang->s_CPU_Overclock, ov_value, 1, &main_menu_cpu_oc_cb},
 #if INTFLASH_BANK == 2
         {9, curr_lang->s_Reboot, (char *)curr_lang->s_Original_system, 1, NULL},
 #endif
@@ -529,10 +425,6 @@ static void handle_options_menu()
 #else
     odroid_overlay_settings_menu(choices, &gui_redraw_callback);
 #endif
-    if (oc_level_gets() != oc_level_get())
-        //reboot;
-        if (odroid_overlay_confirm(curr_lang->s_Confirm_OC_Reboot, false, &gui_redraw_callback) == 1)
-            odroid_system_switch_app(0);
 }
 
 static void handle_time_menu()
@@ -581,197 +473,120 @@ static void handle_time_menu()
 
 void retro_loop()
 {
-    tab_t *tab = gui_get_current_tab();
-    int last_key = -1;
-    int repeat = 0;
+    tab_t *tab = NULL;
     int selected_tab_last = -1;
     uint32_t idle_s;
 
-#pragma GCC diagnostic ignored "-Wint-conversion"
-#pragma GCC diagnostic ignored "-Wdiscarded-qualifiers"
-
-    // Read the initial state as to not trigger on button held down during boot
-    odroid_input_read_gamepad(&gui.joystick);
-
-    for (int i = 0; i < ODROID_INPUT_MAX; i++)
-        if (gui.joystick.values[i])
-            last_key = i;
+    /* Initialize all tabs upfront so top header pill counts [FC 16] [CPS1 2] [* n] are always live */
+    for (int i = 0; i < gui.tabcount; i++) {
+        gui_init_tab(gui.tabs[i]);
+    }
 
     gui.selected = odroid_settings_MainMenuSelectedTab_get();
+    if (gui.selected < 0 || gui.selected >= gui.tabcount) {
+        gui.selected = 0;
+    }
 
-    // This will upon power down disable the debug clock to save battery power
     odroid_system_set_sleep_hook(&sleep_hook_callback);
-
-    // This will ensure that we can still catch the CPU during WFI
     update_debug_clock();
 
     /* Main menu runs at P0 (64 MHz HSI, VOS3, PLL1 OFF) with PLL2 & speaker amp OFF */
     power_set_tier(POWER_TIER_P0_64M);
     common_power_note_activity();
-    uint32_t last_menu_redraw_s = 0;
+
+    njemu_input_t in;
+    njemu_input_init(&in, true);
+    bool dirty = true;
+    uint32_t last_menu_redraw_s = uptime_get();
+    gui.idle_start = uptime_get();
 
     while (true)
     {
         wdog_refresh();
 
-        if (gui.idle_start == 0)
-            gui.idle_start = uptime_get();
-
-        idle_s = uptime_get() - gui.idle_start;
-
-        if (gui.selected != selected_tab_last)
-        {
-            int direction = (gui.selected - selected_tab_last) < 0 ? -1 : 1;
-
+        if (gui.selected != selected_tab_last) {
             tab = gui_set_current_tab(gui.selected);
-            if (!tab->initialized)
-            {
-                gui_init_tab(tab);
-            }
-
-            if (!tab_enabled(tab))
-            {
-                gui.selected += direction;
-                continue;
-            }
-
+            if (!tab->initialized) gui_init_tab(tab);
             selected_tab_last = gui.selected;
-            last_menu_redraw_s = 0;
+            dirty = true;
         }
 
-        odroid_input_read_gamepad(&gui.joystick);
+        uint32_t now_s = uptime_get();
+        if (now_s != last_menu_redraw_s) {
+            last_menu_redraw_s = now_s;
+            dirty = true;
+        }
 
-        if (common_power_check_idle(gui.joystick.bitmask != 0, false))
-        {
-            /* First keypress after auto-dim restores backlight without triggering selection */
-            for (int i = 0; i < ODROID_INPUT_MAX; i++)
-                if (gui.joystick.values[i])
-                    last_key = i;
+        if (dirty) {
+            gui_redraw();
+            dirty = false;
+        } else {
+            lcd_wait_for_vblank();
+        }
+
+        int k = njemu_input_poll(&in, &gui.joystick);
+
+        if (common_power_check_idle(gui.joystick.bitmask != 0, false)) {
+            /* First keypress after auto-dim restores backlight cleanly */
+            njemu_input_init(&in, true);
             gui.idle_start = uptime_get();
-            last_menu_redraw_s = 0;
+            dirty = true;
             continue;
         }
 
-        if (idle_s > 0 && gui.joystick.bitmask == 0)
-        {
-            gui_event(TAB_IDLE, tab);
-        }
+        if (k >= 0) {
+            gui.idle_start = uptime_get();
+            dirty = true;
 
-        if ((last_key < 0) || ((repeat >= 30) && (repeat % 5 == 0)))
-        {
-            for (int i = 0; i < ODROID_INPUT_MAX; i++)
-                if (gui.joystick.values[i])
-                    last_key = i;
-
-            int key_up = ODROID_INPUT_UP;
-            int key_down = ODROID_INPUT_DOWN;
-            int key_left = ODROID_INPUT_LEFT;
-            int key_right = ODROID_INPUT_RIGHT;
-#if COVERFLOW != 0
-            int hori_view = odroid_settings_theme_get();
-            if ((hori_view== 2) | (hori_view==3))
-            {
-                key_up = ODROID_INPUT_LEFT;
-                key_down = ODROID_INPUT_RIGHT;
-                key_left = ODROID_INPUT_UP;
-                key_right = ODROID_INPUT_DOWN;
-            }
-#endif
-
-            if ((last_key == ODROID_INPUT_START) || (last_key == ODROID_INPUT_X))
-            {
-                handle_about_menu();
-            }
-            else if ((last_key == ODROID_INPUT_VOLUME) || (last_key == ODROID_INPUT_Y))
-            {
-                handle_options_menu();
-            }
-            else if (last_key == ODROID_INPUT_SELECT)
-            {
-                handle_time_menu();
-            }
-            else if (last_key == key_up)
-            {
+            if (k == GW_BTN_UP) {
                 gui_scroll_list(tab, LINE_UP);
-                repeat++;
-            }
-            else if (last_key == key_down)
-            {
+            } else if (k == GW_BTN_DOWN) {
                 gui_scroll_list(tab, LINE_DOWN);
-                repeat++;
-            }
-            else if (last_key == key_left)
-            {
-                gui.selected--;
-                if (gui.selected < 0)
-                {
-                    gui.selected = gui.tabcount - 1;
-                }
-                repeat++;
-            }
-            else if (last_key == key_right)
-            {
-                gui.selected++;
-                if (gui.selected >= gui.tabcount)
-                {
-                    gui.selected = 0;
-                }
-                repeat++;
-            }
-            else if (last_key == ODROID_INPUT_A)
-            {
+            } else if (k == GW_BTN_SELECT) {
+                gui_scroll_list(tab, PAGE_UP);
+            } else if (k == GW_BTN_START) {
+                gui_scroll_list(tab, PAGE_DOWN);
+            } else if (k == GW_BTN_LEFT) {
+                gui.selected = (gui.selected + gui.tabcount - 1) % gui.tabcount;
+            } else if (k == GW_BTN_RIGHT) {
+                gui.selected = (gui.selected + 1) % gui.tabcount;
+            } else if (k == GW_BTN_A) {
                 gui_event(KEY_PRESS_A, tab);
-            }
-            else if (last_key == ODROID_INPUT_B)
-            {
+                njemu_input_init(&in, true);
+            } else if (k == GW_BTN_B) {
                 gui_event(KEY_PRESS_B, tab);
-            }
-            else if (last_key == ODROID_INPUT_POWER)
-            {
-                if ((gui.joystick.values[ODROID_INPUT_UP]) || (gui.joystick.values[ODROID_INPUT_DOWN]) ||
-                    (gui.joystick.values[ODROID_INPUT_LEFT]) || (gui.joystick.values[ODROID_INPUT_RIGHT]))
-                {
+                njemu_input_init(&in, true);
+            } else if (k == GW_BTN_GAME) {
+                handle_system_menu();
+                njemu_input_init(&in, true);
+            } else if (k == GW_BTN_TIME) {
+                njemu_show_help_overlay(false, false, &gui_redraw_callback);
+                njemu_input_init(&in, true);
+            } else if (k == GW_BTN_PAUSE) {
+                /* NJEMU 1-Tap Quick-Resume last played game! */
+                retro_emulator_file_t *last = emulator_find_by_id(odroid_settings_last_played_rom_id_get());
+                if (last) {
+                    gui_save_current_tab();
+                    emulator_start(last, emu_file_has_save(last), false, 0);
+                } else {
+                    handle_system_menu();
+                    njemu_input_init(&in, true);
+                }
+            } else if (k == GW_BTN_POWER) {
+                if (gui.joystick.values[GW_BTN_UP] || gui.joystick.values[GW_BTN_DOWN] ||
+                    gui.joystick.values[GW_BTN_LEFT] || gui.joystick.values[GW_BTN_RIGHT]) {
                     odroid_system_switch_app(0);
                     return;
                 }
-                else
-                    odroid_system_sleep();
+                odroid_system_sleep();
             }
-        }
-        if (repeat > 0)
-            repeat++;
-        if (last_key >= 0)
-        {
-            if (!gui.joystick.values[last_key])
-            {
-                last_key = -1;
-                repeat = 0;
-            }
-            gui.idle_start = uptime_get();
         }
 
         idle_s = uptime_get() - gui.idle_start;
         if (odroid_settings_MainMenuTimeoutS_get() != 0 &&
-            (idle_s > odroid_settings_MainMenuTimeoutS_get()))
-        {
+            (idle_s > odroid_settings_MainMenuTimeoutS_get())) {
             printf("Idle timeout expired\n");
             odroid_system_sleep();
-        }
-
-        // Only redraw when active, scrolling, or once per second for clock/battery update
-        if (gui.selected == selected_tab_last)
-        {
-            uint32_t now_s = uptime_get();
-            if (gui.joystick.bitmask != 0 || idle_s < 2 || now_s != last_menu_redraw_s)
-            {
-                gui_redraw();
-                last_menu_redraw_s = now_s;
-            }
-        }
-        /* Pace main menu to VBlank with __WFI() to dramatically reduce menu battery drain */
-        if (gui.joystick.bitmask == 0)
-        {
-            lcd_wait_for_vblank();
         }
     }
 }
@@ -909,33 +724,25 @@ void app_main(uint8_t boot_mode)
 {
     lcd_set_buffers(framebuffer1, framebuffer2);
     odroid_system_init(ODROID_APPID_LAUNCHER, 32000);
-    uint8_t oc = odroid_settings_cpu_oc_level_get();
-    if (oc != oc_level_get())
-    {
-        //reboot to oc level;
-        oc_level_set(oc);
-        boot_magic_set(BOOT_MAGIC_STANDBY);
-        odroid_system_switch_app(9);
-    }    
     odroid_overlay_draw_fill_rect(0, 0, ODROID_SCREEN_WIDTH, ODROID_SCREEN_HEIGHT, curr_colors->bg_c);
 
     //check data;
     app_check_data_loop();
     emulators_init();
 
-    app_logo();
-
+    if (boot_mode != 2) {
+        app_logo();
 #if DISABLE_SPLASH_SCREEN == 0
-    if (boot_mode != 2)
         app_start_logo();
 #endif
+    }
 
     // Start the previously running emulator directly if it's a valid pointer.
     // If the user holds down the TIME button during startup,start the retro-go
     // gui instead of the last ROM as a fallback.
     retro_emulator_file_t *file = odroid_settings_StartupFile_get();
     if (emulator_is_file_valid(file) && ((GW_GetBootButtons() & B_TIME) == 0)) {
-        emulator_start(file, (file->save_address != 0), true, 1);
+        emulator_start(file, emu_file_has_save(file), true, 1);
     }
     else
     {

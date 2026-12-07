@@ -143,13 +143,16 @@ uint8 UPALRAM[0x03];/* for 0x4/0x8/0xC addresses in palette, the ones in
 #define VRAMADR(V)          &VPage[(V) >> 10][(V)]
 
 uint8 * MMC5BGVRAMADR(uint32 V) {
+#if defined(LINUX_EMU) || defined(NES_MAPPER_005)
 	if (!Sprite16) {
 		extern uint8 mmc5ABMode;				/* A=0, B=1 */
 		if (mmc5ABMode == 0)
 			return MMC5SPRVRAMADR(V);
 		else
 			return &MMC5BGVPage[(V) >> 10][(V)];
-	} else return &MMC5BGVPage[(V) >> 10][(V)];
+	} else
+#endif
+		return &MMC5BGVPage[(V) >> 10][(V)];
 }
 
 DECLFR(A2002) {
@@ -755,7 +758,9 @@ static void DoLine(void)
 	dtarget = XDBuf + ((scanline < 240 ? scanline : 240) << 8);
 #endif
 
+#if defined(LINUX_EMU) || defined(NES_MAPPER_005)
 	if (MMC5Hack && (ScreenON || SpriteON)) MMC5_hb(scanline);
+#endif
 
 	X6502_Run(256);
 	EndRL();
@@ -1367,7 +1372,9 @@ int FCEUPPU_Loop(int skip) {
 #ifndef FCEU_NO_OVERCLOCKING
 			DMC_7bit = 0;
 #endif
-			if (MMC5Hack && (ScreenON || SpriteON)) MMC5_hb(scanline);
+		#if defined(LINUX_EMU) || defined(NES_MAPPER_005)
+	if (MMC5Hack && (ScreenON || SpriteON)) MMC5_hb(scanline);
+#endif
 			for (x = 1, max = 0, maxref = 0; x < 7; x++) {
 				if (deempcnt[x] > max) {
 					max = deempcnt[x];

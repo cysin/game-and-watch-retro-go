@@ -11,98 +11,47 @@
 #include "gw_lcd.h"
 #include "gw_audio.h"
 #include "gw_flash.h"
+#include "gw_flash_stream.h"
 #include "gw_linker.h"
 #include "common.h"
 #include "rom_manager.h"
 #include "rg_i18n.h"
+#include "rg_rtc.h"
 #include "appid.h"
 #include "main_cps1.h"
 #include "cps1.h"
 
 /* ============================================================================
- * 256-Byte Streaming OSPI Flash Adapter (0-copy read, 256 B RAM write buffer)
+ * 256-Byte Streaming OSPI Flash Adapter (via shared gw_flash_stream)
  * ========================================================================== */
-
-#define CPS1_FLASH_PAGE_SIZE 256u
-
-typedef struct {
-    const uint8_t *base;
-    uint32_t       max_size;
-    uint32_t       pos;
-    uint32_t       page_pos;
-    uint32_t       page_flash_addr;
-    uint8_t        page_buf[CPS1_FLASH_PAGE_SIZE];
-} cps1_flash_stream_t;
-
-static void flash_stream_flush_page(cps1_flash_stream_t *fs)
-{
-    if (fs->page_pos == 0) return;
-    if (fs->page_pos < CPS1_FLASH_PAGE_SIZE) {
-        memset(&fs->page_buf[fs->page_pos], 0xff, CPS1_FLASH_PAGE_SIZE - fs->page_pos);
-    }
-    wdog_refresh();
-    OSPI_DisableMemoryMappedMode();
-    OSPI_Program(fs->page_flash_addr, fs->page_buf, CPS1_FLASH_PAGE_SIZE);
-    OSPI_EnableMemoryMappedMode();
-    fs->page_flash_addr += CPS1_FLASH_PAGE_SIZE;
-    fs->page_pos = 0;
-}
 
 static int flash_stream_write(void *ctx, const void *buf, uint32_t len)
 {
-    cps1_flash_stream_t *fs = (cps1_flash_stream_t *)ctx;
-    if (fs->pos + len > fs->max_size) return 0;
-    const uint8_t *src = (const uint8_t *)buf;
-    while (len > 0) {
-        uint32_t space = CPS1_FLASH_PAGE_SIZE - fs->page_pos;
-        uint32_t take  = len < space ? len : space;
-        memcpy(&fs->page_buf[fs->page_pos], src, take);
-        fs->page_pos += take;
-        fs->pos      += take;
-        src          += take;
-        len          -= take;
-        if (fs->page_pos == CPS1_FLASH_PAGE_SIZE) {
-            flash_stream_flush_page(fs);
-        }
-    }
-    return 1;
+    return gw_flash_stream_write((gw_flash_stream_t *)ctx, buf, len) ? 1 : 0;
 }
 
 static int flash_stream_read(void *ctx, void *buf, uint32_t len)
 {
-    cps1_flash_stream_t *fs = (cps1_flash_stream_t *)ctx;
-    if (fs->pos + len > fs->max_size) return 0;
-    memcpy(buf, fs->base + fs->pos, len);
-    fs->pos += len;
-    return 1;
+    return gw_flash_stream_read((gw_flash_stream_t *)ctx, buf, len) ? 1 : 0;
 }
 
 static bool cps1_save_to_flash(const uint8_t *flash_ptr, uint32_t flash_size)
 {
     if (!flash_ptr || flash_size < 0x8000u) return false;
-    wdog_refresh();
-    store_erase(flash_ptr, flash_size);
-
-    cps1_flash_stream_t fs;
-    fs.base            = flash_ptr;
-    fs.max_size        = flash_size;
-    fs.pos             = 0;
-    fs.page_pos        = 0;
-    fs.page_flash_addr = (uint32_t)(flash_ptr - &__EXTFLASH_BASE__);
+    gw_flash_stream_t fs;
+    if (!gw_flash_stream_open_write(&fs, flash_ptr, flash_size)) return false;
 
     cps1_stream_io_t io = { NULL, flash_stream_write, &fs };
     int ok = cps1_state_save(&io);
-    if (ok) flash_stream_flush_page(&fs);
+    if (ok) ok = gw_flash_stream_flush(&fs) ? 1 : 0;
     return ok != 0;
 }
 
 static bool cps1_load_from_flash(const uint8_t *flash_ptr, uint32_t flash_size)
 {
     if (!flash_ptr || flash_size < 0x8000u) return false;
-    cps1_flash_stream_t fs;
-    memset(&fs, 0, sizeof(fs));
-    fs.base     = flash_ptr;
-    fs.max_size = flash_size;
+    gw_flash_stream_t fs;
+    gw_flash_stream_open_read(&fs, flash_ptr, flash_size);
 
     cps1_stream_io_t io = { flash_stream_read, NULL, &fs };
     return cps1_state_load(&io) != 0;
@@ -112,7 +61,12 @@ static bool SaveState(char *pathName)
 {
     (void)pathName;
     if (!ACTIVE_FILE || !ACTIVE_FILE->save_address) return false;
-    return cps1_save_to_flash(ACTIVE_FILE->save_address, ACTIVE_FILE->save_size);
+    bool ok = cps1_save_to_flash(ACTIVE_FILE->save_address, ACTIVE_FILE->save_size);
+    if (ok) {
+        odroid_settings_rom_save_time_set(ACTIVE_FILE->id, rg_rtc_pack_now());
+        odroid_settings_commit();
+    }
+    return ok;
 }
 
 static bool LoadState(char *pathName)
@@ -147,91 +101,88 @@ void update_cheats_cps1(void)
 static cps1_display_mode_t cps1_disp_mode   = CPS1_DISP_FIT_6_5;
 static uint8_t             cps1_dial_mode   = 0; /* 0=GAME/TIME buttons, 1=Auto-Aim */
 static uint8_t             cps1_perf_hud    = 0; /* 0=Off, 1=Show FPS/WFI% */
+static uint8_t             cps1_serv_frames = 0; /* Pulses CPS1_BTN_SERV into QSound Test Menu */
 static int16_t             cps1_auto_angle  = 0;
 
-static char opt_disp_txt[16];
-static char opt_dial_txt[16];
-static char opt_power_txt[12];
-static char opt_z80skip_txt[8];
-static char opt_hud_txt[8];
-
-static bool opt_disp_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+static void cps1_sync_rom_cfg(void)
 {
-    (void)repeat;
-    if (cps1_is_vertical()) {
-        if (event == ODROID_DIALOG_PREV || event == ODROID_DIALOG_NEXT) {
-            cps1_disp_mode = (cps1_disp_mode == CPS1_DISP_TATE_90)
-                             ? CPS1_DISP_YOKO_FIT : CPS1_DISP_TATE_90;
-        }
-        strcpy(option->value, (cps1_disp_mode == CPS1_DISP_TATE_90) ? "TATE 90" : "YOKO");
+    if (!ACTIVE_FILE) return;
+    rom_config_t *rc = odroid_settings_rom_get(ACTIVE_FILE->id);
+    if (!rc) return;
+    rc->video_cfg = (uint8_t)(cps1_disp_mode & 3u);
+    if (cps1_dial_mode) rc->flags |= ROM_FLAG_DIAL_AUTO;
+    else                rc->flags &= (uint16_t)~ROM_FLAG_DIAL_AUTO;
+    if (cps1_perf_hud)  rc->flags |= ROM_FLAG_PERF_HUD;
+    else                rc->flags &= (uint16_t)~ROM_FLAG_PERF_HUD;
+}
+
+static void cps1_apply_rom_dips(void)
+{
+    uint8_t def[3];
+    cps1_get_default_dips(def);
+    rom_config_t *rc = ACTIVE_FILE ? odroid_settings_rom_get(ACTIVE_FILE->id) : NULL;
+    if (rc && (rc->flags & ROM_FLAG_DIP_CUSTOM)) {
+        cps1_set_dip(0, rc->dip[0]);
+        cps1_set_dip(1, rc->dip[1]);
+        cps1_set_dip(2, rc->dip[2]);
     } else {
-        if (event == ODROID_DIALOG_PREV || event == ODROID_DIALOG_NEXT) {
-            cps1_disp_mode = (cps1_disp_mode == CPS1_DISP_FIT_6_5)
-                             ? CPS1_DISP_CROP_1_1 : CPS1_DISP_FIT_6_5;
+        cps1_set_dip(0, def[0]);
+        cps1_set_dip(1, def[1]);
+        cps1_set_dip(2, def[2]);
+    }
+}
+
+uint8_t cps1_fe_get_disp_mode(void) { return (uint8_t)cps1_disp_mode; }
+void cps1_fe_set_disp_mode(uint8_t mode) {
+    cps1_disp_mode = (cps1_display_mode_t)(mode & 3u);
+    cps1_sync_rom_cfg();
+}
+uint8_t cps1_fe_get_dial_mode(void) { return cps1_dial_mode; }
+void cps1_fe_set_dial_mode(uint8_t mode) {
+    cps1_dial_mode = mode ? 1u : 0u;
+    cps1_sync_rom_cfg();
+}
+bool cps1_fe_get_perf_hud(void) { return cps1_perf_hud != 0u; }
+void cps1_fe_set_perf_hud(bool on) {
+    cps1_perf_hud = on ? 1u : 0u;
+    cps1_sync_rom_cfg();
+}
+bool cps1_fe_is_vertical(void) { return cps1_is_vertical() != 0; }
+bool cps1_fe_is_qsound(void)   { return cps1_is_qsound() != 0; }
+bool cps1_fe_is_dial(void)     { return cps1_is_dial() != 0; }
+void cps1_fe_get_dips(uint8_t out[3]) {
+    if (!out) return;
+    out[0] = cps1_get_dip(0);
+    out[1] = cps1_get_dip(1);
+    out[2] = cps1_get_dip(2);
+}
+void cps1_fe_set_dip(int bank, uint8_t val) {
+    if (bank < 0 || bank >= 3) return;
+    cps1_set_dip(bank, val);
+    rom_config_t *rc = ACTIVE_FILE ? odroid_settings_rom_get(ACTIVE_FILE->id) : NULL;
+    if (rc) {
+        if (!(rc->flags & ROM_FLAG_DIP_CUSTOM)) {
+            uint8_t def[3];
+            cps1_get_default_dips(def);
+            rc->dip[0] = def[0];
+            rc->dip[1] = def[1];
+            rc->dip[2] = def[2];
+            rc->flags |= ROM_FLAG_DIP_CUSTOM;
         }
-        strcpy(option->value, (cps1_disp_mode == CPS1_DISP_FIT_6_5) ? "Fit 6:5" : "Crop 1:1");
+        rc->dip[bank] = val;
     }
-    return event == ODROID_DIALOG_ENTER;
 }
-
-static bool opt_dial_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    (void)repeat;
-    if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_PREV) {
-        cps1_dial_mode ^= 1u;
-    }
-    strcpy(option->value, cps1_dial_mode ? "Auto-Aim" : "GAME/TIME");
-    return event == ODROID_DIALOG_ENTER;
+void cps1_fe_reset_dips(void) {
+    rom_config_t *rc = ACTIVE_FILE ? odroid_settings_rom_get(ACTIVE_FILE->id) : NULL;
+    if (rc) rc->flags &= (uint16_t)~ROM_FLAG_DIP_CUSTOM;
+    cps1_apply_rom_dips();
 }
-
-static bool opt_power_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    static const char *labels[3] = { "Auto Eco", "Max Batt", "Perf 280M" };
-    (void)repeat;
-    uint8_t p = odroid_settings_power_profile_get();
-    if (event == ODROID_DIALOG_NEXT) {
-        p = (p + 1) % 3;
-        odroid_settings_power_profile_set(p);
-    } else if (event == ODROID_DIALOG_PREV) {
-        p = (p + 2) % 3;
-        odroid_settings_power_profile_set(p);
-    }
-    strcpy(option->value, labels[p]);
-    return event == ODROID_DIALOG_ENTER;
-}
-
-static bool opt_z80skip_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    (void)repeat;
-    uint8_t en = odroid_settings_cps1_z80_mute_skip_get();
-    if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_PREV) {
-        en ^= 1u;
-        odroid_settings_cps1_z80_mute_skip_set(en);
-        cps1_set_z80_mute_skip(en);
-    }
-    strcpy(option->value, en ? "On" : "Off");
-    return event == ODROID_DIALOG_ENTER;
-}
-
-static bool opt_hud_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    (void)repeat;
-    if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_PREV) {
-        cps1_perf_hud ^= 1u;
-    }
-    strcpy(option->value, cps1_perf_hud ? "On" : "Off");
-    return event == ODROID_DIALOG_ENTER;
-}
-
-static bool opt_reset_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    (void)option; (void)repeat;
-    if (event == ODROID_DIALOG_ENTER) {
-        cps1_reset();
-        update_cheats_cps1();
-        return true;
-    }
-    return false;
+void cps1_fe_trigger_service_menu(void) { cps1_serv_frames = 18u; }
+void cps1_fe_set_z80_mute_skip(uint8_t en) { cps1_set_z80_mute_skip(en); }
+void cps1_fe_reset_game(void) {
+    cps1_apply_rom_dips();
+    cps1_reset();
+    update_cheats_cps1();
 }
 
 static void build_cps1_input(const odroid_gamepad_state_t *js, cps1_input_t *out)
@@ -311,6 +262,11 @@ static void build_cps1_input(const odroid_gamepad_state_t *js, cps1_input_t *out
         }
     }
 
+    if (cps1_serv_frames > 0u) {
+        cps1_serv_frames--;
+        b |= CPS1_BTN_SERV;
+    }
+
     out->buttons    = b;
     out->dial_delta = dial;
 }
@@ -357,9 +313,27 @@ int app_main_cps1(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
         return 0;
     }
 
-    /* Default display mode based on game orientation */
-    cps1_disp_mode  = cps1_is_vertical() ? CPS1_DISP_TATE_90 : CPS1_DISP_FIT_6_5;
-    cps1_auto_angle = 0;
+    /* Per-game persistent config initialization & load */
+    uint8_t def_disp = cps1_is_vertical() ? (uint8_t)CPS1_DISP_TATE_90 : (uint8_t)CPS1_DISP_FIT_6_5;
+    odroid_settings_rom_ensure_init(ACTIVE_FILE->id, true, def_disp);
+    rom_config_t *rc = odroid_settings_rom_get(ACTIVE_FILE->id);
+    if (rc) {
+        uint8_t dm = rc->video_cfg & 3u;
+        if (cps1_is_vertical()) {
+            cps1_disp_mode = (dm == CPS1_DISP_YOKO_FIT) ? CPS1_DISP_YOKO_FIT : CPS1_DISP_TATE_90;
+        } else {
+            cps1_disp_mode = (dm == CPS1_DISP_CROP_1_1) ? CPS1_DISP_CROP_1_1 : CPS1_DISP_FIT_6_5;
+        }
+        cps1_dial_mode = (rc->flags & ROM_FLAG_DIAL_AUTO) ? 1u : 0u;
+        cps1_perf_hud  = (rc->flags & ROM_FLAG_PERF_HUD)  ? 1u : 0u;
+    } else {
+        cps1_disp_mode = (cps1_display_mode_t)def_disp;
+        cps1_dial_mode = 0u;
+        cps1_perf_hud  = 0u;
+    }
+    cps1_serv_frames = 0u;
+    cps1_auto_angle  = 0;
+    cps1_apply_rom_dips();
 
     uint32_t snd_rate = (uint32_t)cps1_audio_rate(); /* 22050 or 24000 Hz */
     uint32_t samples_per_frame = snd_rate / 60u;     /* 367 or 400 samples */
@@ -390,22 +364,12 @@ int app_main_cps1(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
     common_emu_dvfs_reset(POWER_TIER_P4_280M);
 
     while (1) {
-        odroid_dialog_choice_t options[] = {
-            {301, "Display",       opt_disp_txt,    1, &opt_disp_cb},
-            {304, "Dial",          opt_dial_txt,    cps1_is_dial() ? 1 : -1, &opt_dial_cb},
-            {307, "Power Mode",    opt_power_txt,   1, &opt_power_cb},
-            {308, "Mute Z80 Skip", opt_z80skip_txt, 1, &opt_z80skip_cb},
-            {305, "Perf HUD",      opt_hud_txt,     1, &opt_hud_cb},
-            {306, "Reset",         NULL,            1, &opt_reset_cb},
-            ODROID_DIALOG_CHOICE_LAST
-        };
-
         wdog_refresh();
 
         bool draw_frame = common_emu_frame_loop();
 
         odroid_input_read_gamepad(&joystick);
-        common_emu_input_loop(&joystick, options, &cps1_repaint_menu_bg);
+        common_emu_input_loop(&joystick, NULL, &cps1_repaint_menu_bg);
         common_emu_input_loop_handle_turbo(&joystick);
 
         common_emu_clear_dwt_cycles();

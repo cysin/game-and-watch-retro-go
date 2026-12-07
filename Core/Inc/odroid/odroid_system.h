@@ -29,10 +29,8 @@ extern "C" {
 #include "odroid_audio.h"
 #include "odroid_display.h"
 #include "odroid_input.h"
-#include "odroid_netplay.h"
 #include "odroid_overlay.h"
 #include "odroid_profiler.h"
-#include "odroid_sdcard.h"
 #include "odroid_settings.h"
 
 typedef bool (*state_handler_t)(char *pathName);
@@ -132,7 +130,7 @@ typedef struct
 
 void odroid_system_init(int app_id, int sampleRate);
 char* odroid_system_get_path(emu_path_type_t type, const char *romPath);
-void odroid_system_emu_init(state_handler_t load, state_handler_t save, netplay_callback_t netplay_cb);
+void odroid_system_emu_init(state_handler_t load, state_handler_t save, void *netplay_cb);
 bool odroid_system_emu_save_state(int slot);
 bool odroid_system_emu_load_state(int slot);
 void odroid_system_panic_dialog(const char *reason);

@@ -35,7 +35,6 @@ static const struct {
 };
 
 extern ADC_HandleTypeDef hadc1;
-extern TIM_HandleTypeDef htim1;
 
 #if BQ24072_PROFILING
 static volatile uint32_t bq24072_battery_value;
@@ -77,9 +76,6 @@ int32_t bq24072_init(void)
     bq24072_last_poll_s = uptime_get();
     bq24072_initialized = true;
     bq24072_poll();
-
-    // TIM1 1 Hz wakeup timer removed: battery ADC is now polled every 10s via LSE RTC uptime
-    __HAL_RCC_TIM1_CLK_DISABLE();
 
     return 0;
 }

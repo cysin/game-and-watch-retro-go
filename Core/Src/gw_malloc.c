@@ -23,9 +23,9 @@ extern uint16_t __NULLPTR_LENGTH__;
 /* What is possible is to reinitialize all allocated buffers by calling the */
 /* AHB/ITC init function.                                                   */
 
-/* AHB RAM is 128kB, but it's not cached (as it's used for audio DMA it can't)
-   so access to data in AHB RAM is slower than in other RAMs, only use this RAM
-   for not time critical ressources */
+/* AHB RAM1 is 64 KB (uncached audio DMA + aux pool; AHBSRAM2 is clock-gated OFF in CSleep) */
+#define AHBRAM1_USABLE_LENGTH (64U * 1024U)
+
 void ahb_init() {
   current_ram_pointer = (uint32_t)0;
   current_ahb_pointer = (uint32_t)(&__ahbram_end__);
@@ -34,7 +34,6 @@ void ahb_init() {
 void *ram_malloc(size_t size) {
   if (current_ram_pointer == 0)
     current_ram_pointer = (ram_start + 3) & ~0x03; // Make sure pointers are always 32 bits aligned;
-//  printf("ram_malloc 0x%lx size %d\n",current_ram_pointer,size);
   void *pointer = (void *)current_ram_pointer;
   if (pointer == 0)
     return NULL;
@@ -47,49 +46,42 @@ void *ram_malloc(size_t size) {
 }
 
 void *ram_calloc(size_t count,size_t size) {
-  void *pointer = ram_malloc(count*size);
+  size_t total = count * size;
+  void *pointer = ram_malloc(total);
   if (pointer)
-    memset(pointer,0,count*size);
+    memset(pointer, 0, total);
   return pointer;
 }
 
 void *ahb_malloc(size_t size) {
-  void *pointer;
-  pointer = ram_malloc(size);
+  void *pointer = ram_malloc(size);
   if (pointer)
     return pointer;
   pointer = (void *)current_ahb_pointer;
-//  printf("hab_malloc 0x%lx size %d\n",current_ahb_pointer,size);
   current_ahb_pointer = (current_ahb_pointer + size + 3) & ~0x03; // Make sure pointers are always 32 bits aligned
-  assert((current_ahb_pointer) <= ((((uint32_t)&__ahbram_start__) + ((uint32_t)(&__AHBRAM_LENGTH__)))));
+  assert(current_ahb_pointer <= (((uint32_t)&__ahbram_start__) + AHBRAM1_USABLE_LENGTH));
   return pointer;
 }
 
 void *ahb_calloc(size_t count,size_t size) {
-  void *pointer;
-  pointer = ram_malloc(size);
-  if (pointer == NULL)
-    pointer = ahb_malloc(count*size);
-  memset(pointer,0,count*size);
+  size_t total = count * size;
+  void *pointer = ahb_malloc(total);
+  if (pointer)
+    memset(pointer, 0, total);
   return pointer;
 }
 
-/* ITC RAM is 64kB, it's fast RAM and can be used for any purpose */
-
+/* ITCMRAM is reserved for live 0-wait emulator executable overlays (.overlay_nes_fceu_itcm /
+ * .overlay_cps1_itcm). Redirect legacy itc_malloc/itc_calloc data allocations to cached
+ * RAM_EMU / AHBSRAM1 via ahb_malloc so 4-screen ROMs or mapper WRAM can never overwrite ITCM code. */
 void itc_init() {
-  current_itc_pointer = (uint32_t)(&__itcram_end__);
+  current_itc_pointer = 0;
 }
 
 void *itc_malloc(size_t size) {
-  void *pointer = (void *)current_itc_pointer;
-//  printf("itc_malloc 0x%lx size %d\n",current_itc_pointer,size);
-  current_itc_pointer = (current_itc_pointer + size + 3) & ~0x03; // Make sure pointers are always 32 bits aligned;
-  assert((current_itc_pointer) <= ((((uint32_t)&__itcram_start__) + ((uint32_t)(&__ITCMRAM_LENGTH__)) - ((uint32_t)(&__NULLPTR_LENGTH__)))));
-  return pointer;
+  return ahb_malloc(size);
 }
 
 void *itc_calloc(size_t count,size_t size) {
-  void *pointer = itc_malloc(count*size);
-  memset(pointer,0,count*size);
-  return pointer;
+  return ahb_calloc(count, size);
 }

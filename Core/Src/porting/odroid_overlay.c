@@ -1,35 +1,7 @@
-#if 0
-
-// #include "bitmaps/font_basic.h"
-#include "odroid_system.h"
-#include "odroid_overlay.h"
-
-int odroid_overlay_game_settings_menu(odroid_dialog_choice_t *extra_options, void_callback_t repaint)
-{
-    return 0;
-}
-
-int odroid_overlay_game_debug_menu(void_callback_t repaint)
-{
-    return 0;
-}
-
-int odroid_overlay_game_menu(odroid_dialog_choice_t *extra_options, void_callback_t repaint)
-{
-    return 0;
-}
-
-#else
-
-#if !defined(COVERFLOW)
-#define COVERFLOW 0
-#endif /* COVERFLOW */
-
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-#include <math.h>
 
 #include "gw_buttons.h"
 #include "bitmaps/font_basic.h"
@@ -38,23 +10,17 @@ int odroid_overlay_game_menu(odroid_dialog_choice_t *extra_options, void_callbac
 #include "common.h"
 #include "odroid_system.h"
 #include "odroid_overlay.h"
+#include "rg_ui_njemu.h"
 #include "main.h"
 #include "rom_manager.h"
 #include "bitmaps.h"
 #include "gui.h"
 #include "rg_rtc.h"
 #include "rg_i18n.h"
-#include "main_nes_fceu.h"
-#include "main_cps1.h"
 
-#if CHEAT_CODES == 1
-static retro_emulator_file_t *CHOSEN_FILE = NULL;
-#endif
-
-static uint16_t overlay_buffer[ODROID_SCREEN_WIDTH * 32 * 2] __attribute__((aligned(4)));
 static short font_size = 8;
 
-#define MAX_OPTIONS_COUNT 18
+#define MAX_OPTIONS_COUNT 24
 
 void odroid_overlay_init()
 {
@@ -107,25 +73,44 @@ void odroid_overlay_draw_logo(uint16_t x_pos, uint16_t y_pos, const retro_logo_i
 
 int odroid_overlay_draw_text_line(uint16_t x_pos, uint16_t y_pos, uint16_t width, const char *text, uint16_t color, uint16_t color_bg)
 {
-    int font_height = 8; //odroid_overlay_get_font_size();
-    int font_width = 8;  //odroid_overlay_get_font_width();
-    int x_offset = 0;
-    //float scale = 1; //(float)font_height / 8;
-    int text_len = strlen(text);
+    const int font_height = 8;
+    const int font_width = 8;
+    if (x_pos >= GW_LCD_WIDTH || y_pos >= GW_LCD_HEIGHT || width == 0)
+        return font_height;
+    if (x_pos + width > GW_LCD_WIDTH)
+        width = GW_LCD_WIDTH - x_pos;
 
-    for (int i = 0; i < (width / font_width); i++)
+    uint16_t *fb = lcd_get_active_buffer();
+    int text_len = text ? (int)strlen(text) : 0;
+    int chars = width / font_width;
+
+    for (int i = 0; i < chars; i++)
     {
-        const char *glyph = font8x8_basic[(i < text_len) ? text[i] : ' '];
+        uint8_t ch = (i < text_len) ? (uint8_t)text[i] : (uint8_t)' ';
+        const char *glyph = font8x8_basic[(ch < 128) ? ch : ' '];
+        int gx = x_pos + i * font_width;
         for (int y = 0; y < font_height; y++)
         {
-            int offset = x_offset + (width * y);
+            int dy = y_pos + y;
+            if (dy >= GW_LCD_HEIGHT) break;
+            uint16_t *row = &fb[dy * GW_LCD_WIDTH + gx];
+            uint8_t bits = (uint8_t)glyph[y];
             for (int x = 0; x < 8; x++)
-                overlay_buffer[offset + x] = (glyph[y] & (1 << x)) ? color : color_bg;
+                row[x] = (bits & (1U << x)) ? color : color_bg;
         }
-        x_offset += font_width;
     }
 
-    odroid_display_write(x_pos, y_pos, width, font_height, overlay_buffer);
+    int rem = width - chars * font_width;
+    if (rem > 0)
+    {
+        int gx = x_pos + chars * font_width;
+        for (int y = 0; y < font_height && (y_pos + y) < GW_LCD_HEIGHT; y++)
+        {
+            uint16_t *row = &fb[(y_pos + y) * GW_LCD_WIDTH + gx];
+            for (int x = 0; x < rem; x++)
+                row[x] = color_bg;
+        }
+    }
 
     return font_height;
 }
@@ -163,37 +148,38 @@ int odroid_overlay_draw_text(uint16_t x_pos, uint16_t y_pos, uint16_t width, con
     return height;
 }
 
-void odroid_overlay_draw_rect(int x, int y, int width, int height, int border, uint16_t color)
-{
-    if (width == 0 || height == 0 || border == 0)
-        return;
-
-    int pixels = (width > height ? width : height) * border;
-    for (int i = 0; i < pixels; i++)
-        overlay_buffer[i] = color;
-    odroid_display_write(x, y, width, border, overlay_buffer);                   // T
-    odroid_display_write(x, y + height - border, width, border, overlay_buffer); // B
-    odroid_display_write(x, y, border, height, overlay_buffer);                  // L
-    odroid_display_write(x + width - border, y, border, height, overlay_buffer); // R
-}
-
 void odroid_overlay_draw_fill_rect(int x, int y, int width, int height, uint16_t color)
 {
-    if (width == 0 || height == 0)
+    if (width <= 0 || height <= 0)
         return;
 
-    for (int i = 0; i < width * 16; i++)
-        overlay_buffer[i] = color;
+    int x0 = (x < 0) ? 0 : x;
+    int y0 = (y < 0) ? 0 : y;
+    int x1 = x + width;
+    int y1 = y + height;
+    if (x1 > GW_LCD_WIDTH)  x1 = GW_LCD_WIDTH;
+    if (y1 > GW_LCD_HEIGHT) y1 = GW_LCD_HEIGHT;
+    if (x0 >= x1 || y0 >= y1)
+        return;
 
-    int y_pos = y;
-    int y_end = y + height;
-
-    while (y_pos < y_end)
+    uint16_t *fb = lcd_get_active_buffer();
+    for (int dy = y0; dy < y1; dy++)
     {
-        int thickness = (y_end - y_pos >= 16) ? 16 : (y_end - y_pos);
-        odroid_display_write(x, y_pos, width, thickness, overlay_buffer);
-        y_pos += 16;
+        uint16_t *row = &fb[dy * GW_LCD_WIDTH + x0];
+        for (int dx = 0; dx < (x1 - x0); dx++)
+            row[dx] = color;
     }
+}
+
+void odroid_overlay_draw_rect(int x, int y, int width, int height, int border, uint16_t color)
+{
+    if (width <= 0 || height <= 0 || border <= 0)
+        return;
+
+    odroid_overlay_draw_fill_rect(x, y, width, border, color);                   // T
+    odroid_overlay_draw_fill_rect(x, y + height - border, width, border, color); // B
+    odroid_overlay_draw_fill_rect(x, y, border, height, color);                  // L
+    odroid_overlay_draw_fill_rect(x + width - border, y, border, height, color); // R
 }
 
 static void draw_clock_digit(uint16_t *fb, const uint8_t clock, uint16_t px, uint16_t py, uint16_t color)
@@ -400,7 +386,7 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
 
     for (int i = 0; i < options_count; i++)
     {
-        if (options[i].value[0])
+        if (options[i].value && options[i].value[0])
         {
             i_left[i] = i18n_get_text_width(options[i].label, curr_lang);
             i_right[i] = i18n_get_text_width(options[i].value, curr_lang);
@@ -446,7 +432,7 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
 
     for (int i = 0; i < options_count; i++)
     {
-        if (options[i].value[0])
+        if (options[i].value && options[i].value[0])
         {
             if (i_right[i] > max_right)
             {
@@ -589,7 +575,7 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
             }
             else
             {
-                if (options[i].value[0])
+                if (options[i].value && options[i].value[0])
                 {
                     i18n_draw_text_line(x + line_padding, y + row_margin, max_left, options[i].label, fg, bg, 0, curr_lang);
                     int txt_w = i18n_get_text_width(options[i].value, curr_lang);
@@ -947,98 +933,6 @@ static bool brightness_update_cb(odroid_dialog_choice_t *option, odroid_dialog_e
     return event == ODROID_DIALOG_ENTER;
 }
 
-static bool filter_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    int8_t max = ODROID_DISPLAY_FILTER_COUNT - 1;
-    int8_t mode = odroid_display_get_filter_mode();
-    int8_t prev = mode;
-
-    if (event == ODROID_DIALOG_PREV && --mode < 0)
-        mode = max; // 0;
-    if (event == ODROID_DIALOG_NEXT && ++mode > max)
-        mode = 0; // max;
-
-    if (mode != prev)
-    {
-        odroid_display_set_filter_mode(mode);
-    }
-
-    if (mode == ODROID_DISPLAY_FILTER_OFF)
-        strcpy(option->value, curr_lang->s_FilteringOff);
-    if (mode == ODROID_DISPLAY_FILTER_SHARP)
-        strcpy(option->value, curr_lang->s_FilteringSharp);
-    if (mode == ODROID_DISPLAY_FILTER_SOFT)
-        strcpy(option->value, curr_lang->s_FilteringSoft);
-
-    return event == ODROID_DIALOG_ENTER;
-}
-
-static bool scaling_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    int8_t max = ODROID_DISPLAY_SCALING_COUNT - 1;
-    int8_t mode = odroid_display_get_scaling_mode();
-    int8_t prev = mode;
-
-    if (event == ODROID_DIALOG_PREV && --mode < 0)
-        mode = max; // 0;
-    if (event == ODROID_DIALOG_NEXT && ++mode > max)
-        mode = 0; // max;
-
-    if (mode != prev)
-    {
-        odroid_display_set_scaling_mode(mode);
-    }
-
-    if (mode == ODROID_DISPLAY_SCALING_OFF)
-        strcpy(option->value, curr_lang->s_SCalingOff);
-    if (mode == ODROID_DISPLAY_SCALING_FIT)
-        strcpy(option->value, curr_lang->s_SCalingFit);
-    if (mode == ODROID_DISPLAY_SCALING_FULL)
-        strcpy(option->value, curr_lang->s_SCalingFull);
-    if (mode == ODROID_DISPLAY_SCALING_CUSTOM)
-        strcpy(option->value, curr_lang->s_SCalingCustom);
-
-    return event == ODROID_DIALOG_ENTER;
-}
-
-bool speedup_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    rg_app_desc_t *app = odroid_system_get_app();
-    if (event == ODROID_DIALOG_PREV && --app->speedupEnabled <= SPEEDUP_MIN)
-        app->speedupEnabled = SPEEDUP_MAX - 1;
-    if (event == ODROID_DIALOG_NEXT && ++app->speedupEnabled >= SPEEDUP_MAX)
-        app->speedupEnabled = SPEEDUP_MIN + 1;
-
-    switch (app->speedupEnabled)
-    {
-    case SPEEDUP_0_5x:
-        sprintf(option->value, "0.5%s", curr_lang->s_Speed_Unit);
-        break;
-    case SPEEDUP_0_75x:
-        sprintf(option->value, "0.75%s", curr_lang->s_Speed_Unit);
-        break;
-    case SPEEDUP_1x:
-        sprintf(option->value, "1%s", curr_lang->s_Speed_Unit);
-        break;
-    case SPEEDUP_1_25x:
-        sprintf(option->value, "1.25%s", curr_lang->s_Speed_Unit);
-        break;
-    case SPEEDUP_1_5x:
-        sprintf(option->value, "1.5%s", curr_lang->s_Speed_Unit);
-        break;
-    case SPEEDUP_2x:
-        sprintf(option->value, "2%s", curr_lang->s_Speed_Unit);
-        break;
-    case SPEEDUP_3x:
-        sprintf(option->value, "3%s", curr_lang->s_Speed_Unit);
-        break;
-    }
-
-    return event == ODROID_DIALOG_ENTER;
-}
-
-
-
 static bool turbo_buttons_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
 {
     const char *GW_Turbo_Buttons[] = {curr_lang->s_Turbo_None, curr_lang->s_Turbo_A, curr_lang->s_Turbo_B, curr_lang->s_Turbo_AB};
@@ -1074,19 +968,25 @@ int odroid_overlay_settings_menu(odroid_dialog_choice_t *extra_options, void_cal
     static char volume_value[25];
     static char turbo_value[25];
 
-    odroid_dialog_choice_t options[MAX_OPTIONS_COUNT] = {                         //
-        {0, curr_lang->s_Brightness, bright_value, 1, &brightness_update_cb}, //
+    odroid_dialog_choice_t options[MAX_OPTIONS_COUNT] = {
+        {0, curr_lang->s_Brightness, bright_value, 1, &brightness_update_cb},
         {1, curr_lang->s_Volume, volume_value, 1, &volume_update_cb},
         {2, curr_lang->s_Turbo_Button, turbo_value, 1, &turbo_buttons_update_cb},
 
-        ODROID_DIALOG_CHOICE_LAST, //
+        ODROID_DIALOG_CHOICE_LAST,
     };
 
     if (extra_options)
     {
         int options_count = get_dialog_items_count(options);
         int extra_options_count = get_dialog_items_count(extra_options);
-        memcpy(&options[options_count], extra_options, (extra_options_count + 1) * sizeof(odroid_dialog_choice_t));
+        int max_copy = MAX_OPTIONS_COUNT - 1 - options_count;
+        if (extra_options_count > max_copy) extra_options_count = max_copy;
+        if (extra_options_count > 0)
+        {
+            memcpy(&options[options_count], extra_options, extra_options_count * sizeof(odroid_dialog_choice_t));
+            options[options_count + extra_options_count] = (odroid_dialog_choice_t)ODROID_DIALOG_CHOICE_LAST;
+        }
     }
 
     int ret = odroid_overlay_dialog(curr_lang->s_OptionsTit, options, 0, repaint);
@@ -1095,487 +995,3 @@ int odroid_overlay_settings_menu(odroid_dialog_choice_t *extra_options, void_cal
 
     return ret;
 }
-
-static void draw_game_status_bar(runtime_stats_t stats)
-{
-    int width = ODROID_SCREEN_WIDTH - 48, height = 16;
-    int pad_text = (height - i18n_get_text_height()) / 2;
-    char bottom[80], header[60];
-
-    snprintf(header, 60, "%s: %d.%d (%d.%d) / %s: %d.%d%% / %s: %s",
-             curr_lang->s_FPS,
-             (int)stats.totalFPS, (int)fmod(stats.totalFPS * 10, 10),
-             (int)stats.skippedFPS, (int)fmod(stats.skippedFPS * 10, 10),
-             curr_lang->s_BUSY,
-             (int)stats.busyPercent, (int)fmod(stats.busyPercent * 10, 10),
-             curr_lang->s_SYNC,
-             multisync_is_synchronized() ? curr_lang->s_Yes:curr_lang->s_No);
-    snprintf(bottom, 80, "%s", ACTIVE_FILE ? (ACTIVE_FILE->name) : "N/A");
-
-    odroid_overlay_draw_fill_rect(0, 0, ODROID_SCREEN_WIDTH, height, curr_colors->main_c);
-    odroid_overlay_draw_fill_rect(0, ODROID_SCREEN_HEIGHT - height, ODROID_SCREEN_WIDTH, height, curr_colors->main_c);
-    i18n_draw_text_line(48, pad_text, width, header, curr_colors->sel_c, curr_colors->main_c, 0, curr_lang);
-    i18n_draw_text_line(0, ODROID_SCREEN_HEIGHT - height + pad_text, ODROID_SCREEN_WIDTH, bottom, curr_colors->sel_c, curr_colors->main_c, 0, curr_lang);
-    odroid_overlay_clock(2, 3);
-    odroid_overlay_draw_battery(ODROID_SCREEN_WIDTH - 22, ODROID_SCREEN_HEIGHT - 13);
-}
-
-int
-odroid_overlay_game_settings_menu(odroid_dialog_choice_t *extra_options, void_callback_t repaint)
-{
-    char speedup_value[15];
-    char scaling_value[15];
-    char filtering_value[15];
-    strcpy(filtering_value, curr_lang->s_FilteringOff);
-    strcpy(scaling_value, curr_lang->s_SCalingFull);
-
-    odroid_dialog_choice_t options[MAX_OPTIONS_COUNT] = {
-        ODROID_DIALOG_CHOICE_SEPARATOR,
-        {200, curr_lang->s_Scaling, scaling_value, 1, &scaling_update_cb},
-        {210, curr_lang->s_Filtering, filtering_value, 1, &filter_update_cb}, // Interpolation
-        {220, curr_lang->s_Speed, speedup_value, 1, &speedup_update_cb},
-
-        ODROID_DIALOG_CHOICE_LAST,
-    };
-
-    if (extra_options)
-    {
-        int options_count = get_dialog_items_count(options);
-        int extra_options_count = get_dialog_items_count(extra_options);
-        memcpy(&options[options_count], extra_options, (extra_options_count + 1) * sizeof(odroid_dialog_choice_t));
-    }
-
-    odroid_audio_mute(true);
-
-    int r = odroid_overlay_settings_menu(options, repaint);
-
-    odroid_audio_mute(false);
-
-    return r;
-}
-
-int odroid_overlay_game_debug_menu(void_callback_t repaint)
-{
-    odroid_dialog_choice_t options[12] = {
-        {10, "Screen Res", "A", 1, NULL},
-        {10, "Game Res", "B", 1, NULL},
-        {10, "Scaled Res", "C", 1, NULL},
-        {10, "Cheats", "C", 1, NULL},
-        {10, "Rewind", "C", 1, NULL},
-        {10, "Registers", "C", 1, NULL},
-        ODROID_DIALOG_CHOICE_LAST,
-    };
-    return odroid_overlay_dialog("Debugging", options, 0, repaint);
-}
-
-#if CHEAT_CODES == 1
-static void apply_live_cheats_for_file(retro_emulator_file_t *file)
-{
-    if (!file) return;
-    retro_emulator_t *emu = file_to_emu(file);
-    if (!emu) return;
-#ifdef ENABLE_EMULATOR_NES
-    if (strcmp(emu->system_name, "Nintendo Entertainment System") == 0) {
-        update_cheats_nes_fceu();
-    }
-#endif
-#ifdef ENABLE_EMULATOR_CPS1
-    if (strcmp(emu->system_name, "Capcom CPS-1") == 0) {
-        update_cheats_cps1();
-    }
-#endif
-}
-
-static uint8_t count_active_cheats(const retro_emulator_file_t *file)
-{
-    if (!file) return 0;
-    uint8_t cnt = 0;
-    uint8_t n = (file->cheat_count < MAX_CHEAT_CODES) ? (uint8_t)file->cheat_count : (uint8_t)MAX_CHEAT_CODES;
-    for (uint8_t i = 0; i < n; i++) {
-        if (odroid_settings_ActiveGameGenieCodes_is_enabled(file->id, i)) cnt++;
-    }
-    return cnt;
-}
-
-static bool cheat_disable_all_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    (void)repeat;
-    uint8_t n = (CHOSEN_FILE->cheat_count < MAX_CHEAT_CODES) ? (uint8_t)CHOSEN_FILE->cheat_count : (uint8_t)MAX_CHEAT_CODES;
-    if (event == ODROID_DIALOG_ENTER || event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_PREV) {
-        for (uint8_t i = 0; i < n; i++) {
-            odroid_settings_ActiveGameGenieCodes_set(CHOSEN_FILE->id, i, false);
-        }
-        apply_live_cheats_for_file(CHOSEN_FILE);
-    }
-    snprintf(option->value, 10, "%u/%u", (unsigned)count_active_cheats(CHOSEN_FILE), (unsigned)n);
-    return false;
-}
-
-static bool cheat_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    (void)repeat;
-    bool is_on = odroid_settings_ActiveGameGenieCodes_is_enabled(CHOSEN_FILE->id, option->id);
-    if (event == ODROID_DIALOG_PREV || event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_ENTER)
-    {
-        is_on = !is_on;
-        odroid_settings_ActiveGameGenieCodes_set(CHOSEN_FILE->id, option->id, is_on);
-        apply_live_cheats_for_file(CHOSEN_FILE);
-    }
-    strcpy(option->value, is_on ? curr_lang->s_Cheat_Codes_ON : curr_lang->s_Cheat_Codes_OFF);
-    return false;
-}
-
-static bool show_cheat_dialog(void_callback_t repaint)
-{
-    static odroid_dialog_choice_t last = ODROID_DIALOG_CHOICE_LAST;
-    int count = CHOSEN_FILE->cheat_count;
-    if (count > MAX_CHEAT_CODES) count = MAX_CHEAT_CODES;
-
-    // +2: "All OFF" row at top + terminator sentinel
-    odroid_dialog_choice_t *choices = rg_alloc((count + 2) * sizeof(odroid_dialog_choice_t), MEM_ANY);
-    char svalues[MAX_CHEAT_CODES + 1][10];
-
-    choices[0].id = 0x7FFF;
-    choices[0].label = "Disable All";
-    choices[0].value = svalues[0];
-    choices[0].enabled = 1;
-    choices[0].update_cb = cheat_disable_all_cb;
-
-    for (int i = 0; i < count; i++)
-    {
-        const char *label = CHOSEN_FILE->cheat_descs[i];
-        if (label == NULL) {
-            label = CHOSEN_FILE->cheat_codes[i];
-        }
-        choices[i + 1].id = i;
-        choices[i + 1].label = label;
-        choices[i + 1].value = svalues[i + 1];
-        choices[i + 1].enabled = 1;
-        choices[i + 1].update_cb = cheat_update_cb;
-    }
-    choices[count + 1] = last;
-    odroid_overlay_dialog(curr_lang->s_Cheat_Codes_Title, choices, 1, repaint);
-
-    rg_free(choices);
-    odroid_settings_commit();
-    return false;
-}
-#endif
-
-/* ============================================================================
- * NJEMU-Style Unified Turbo Fire Menu (shared by FC & CPS1)
- * ========================================================================== */
-
-static const char * const turbo_speed_labels[5] = {
-    "24Hz (Fast)", "20Hz", "15Hz (2f)", "10Hz (3f)", "6Hz (5f)"
-};
-static const char * const turbo_speed_short[5] = {
-    "24Hz", "20Hz", "15Hz", "10Hz", "6Hz"
-};
-
-static bool tf_is_cps1_active(void)
-{
-    if (!ACTIVE_FILE) return false;
-    retro_emulator_t *emu = file_to_emu(ACTIVE_FILE);
-    return emu && (strcmp(emu->system_name, "Capcom CPS-1") == 0);
-}
-
-static bool tf_turbo_a_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    (void)repeat;
-    uint8_t tb = (uint8_t)odroid_settings_turbo_buttons_get();
-    if (event == ODROID_DIALOG_PREV || event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_ENTER) {
-        tb ^= 1u;
-        odroid_settings_turbo_buttons_set((int8_t)tb);
-    }
-    strcpy(option->value, (tb & 1u) ? "On" : "Off");
-    return false;
-}
-
-static bool tf_turbo_b_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    (void)repeat;
-    uint8_t tb = (uint8_t)odroid_settings_turbo_buttons_get();
-    if (event == ODROID_DIALOG_PREV || event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_ENTER) {
-        tb ^= 2u;
-        odroid_settings_turbo_buttons_set((int8_t)tb);
-    }
-    strcpy(option->value, (tb & 2u) ? "On" : "Off");
-    return false;
-}
-
-static bool tf_speed_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    (void)repeat;
-    uint8_t sp = odroid_settings_turbo_interval_get();
-    if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_ENTER) sp = (uint8_t)((sp + 1u) % 5u);
-    else if (event == ODROID_DIALOG_PREV) sp = (uint8_t)((sp + 4u) % 5u);
-    odroid_settings_turbo_interval_set(sp);
-    strcpy(option->value, turbo_speed_labels[sp]);
-    return false;
-}
-
-static bool tf_gametime_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    (void)repeat;
-    if (tf_is_cps1_active()) {
-        static const char * const cps_gt[4] = {
-            "Auto+T-A", "AB+T-A", "B3+T-A", "Turbo A/B"
-        };
-        uint8_t m = odroid_settings_cps1_gametime_mode_get();
-        if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_ENTER) m = (uint8_t)((m + 1u) % 4u);
-        else if (event == ODROID_DIALOG_PREV) m = (uint8_t)((m + 3u) % 4u);
-        odroid_settings_cps1_gametime_mode_set(m);
-        strcpy(option->value, cps_gt[m]);
-    } else {
-        uint8_t m = odroid_settings_fc_gametime_mode_get();
-        if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_PREV || event == ODROID_DIALOG_ENTER) {
-            m ^= 1u;
-            odroid_settings_fc_gametime_mode_set(m);
-        }
-        strcpy(option->value, m ? "Turbo A/B" : "Start/Sel");
-    }
-    return false;
-}
-
-static bool tf_disable_all_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
-{
-    (void)repeat;
-    if (event == ODROID_DIALOG_ENTER || event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_PREV) {
-        odroid_settings_turbo_buttons_set(0);
-    }
-    uint8_t tb = (uint8_t)odroid_settings_turbo_buttons_get();
-    strcpy(option->value, tb == 0 ? "All Off" : "Clear");
-    return false;
-}
-
-static void format_turbo_badge(char *buf, size_t len)
-{
-    uint8_t tb = (uint8_t)odroid_settings_turbo_buttons_get();
-    uint8_t sp = odroid_settings_turbo_interval_get();
-    if (sp > 4) sp = 2;
-    if (tb == 3)      snprintf(buf, len, "AB %s", turbo_speed_short[sp]);
-    else if (tb == 1) snprintf(buf, len, "A %s",  turbo_speed_short[sp]);
-    else if (tb == 2) snprintf(buf, len, "B %s",  turbo_speed_short[sp]);
-    else {
-        bool hold_on = tf_is_cps1_active()
-            ? true
-            : (odroid_settings_fc_gametime_mode_get() != 0);
-        if (hold_on) snprintf(buf, len, "GT %s", turbo_speed_short[sp]);
-        else         snprintf(buf, len, "Off");
-    }
-}
-
-static void show_turbo_fire_dialog(void_callback_t repaint)
-{
-    char v_a[12], v_b[12], v_sp[16], v_gt[16], v_clr[12];
-    odroid_dialog_choice_t choices[] = {
-        {1, "Turbo A",     v_a,   1, &tf_turbo_a_cb},
-        {2, "Turbo B",     v_b,   1, &tf_turbo_b_cb},
-        {3, "Turbo Speed", v_sp,  1, &tf_speed_cb},
-        {4, "GAME / TIME", v_gt,  1, &tf_gametime_cb},
-        ODROID_DIALOG_CHOICE_SEPARATOR,
-        {5, "Disable All", v_clr, 1, &tf_disable_all_cb},
-        ODROID_DIALOG_CHOICE_LAST,
-    };
-    odroid_overlay_dialog("Turbo Fire", choices, 0, repaint);
-    odroid_settings_commit();
-}
-
-int odroid_overlay_game_menu(odroid_dialog_choice_t *extra_options, void_callback_t repaint)
-{
-    // Collect stats before freezing emulation
-    runtime_stats_t stats = odroid_system_get_stats();
-
-    void _repaint()
-    {
-        if (repaint != NULL)
-        {
-            repaint();
-        }
-        draw_game_status_bar(stats);
-    }
-
-    static char turbo_badge[16];
-    format_turbo_badge(turbo_badge, sizeof(turbo_badge));
-
-#if CHEAT_CODES == 1
-    odroid_dialog_choice_t choices[14];
-    bool cheat_update_support = false;
-    CHOSEN_FILE = ACTIVE_FILE;
-    retro_emulator_t *emu = file_to_emu(CHOSEN_FILE);
-    if (emu != NULL &&
-        (strcmp(emu->system_name, "Nintendo Entertainment System") == 0 ||
-         strcmp(emu->system_name, "Capcom CPS-1") == 0)) {
-        cheat_update_support = true;
-    }
-
-    int index=0;
-    choices[index].id = 10;
-    choices[index].label = curr_lang->s_Save_Cont;
-    choices[index].value = "";
-    choices[index].enabled = (ACTIVE_FILE->save_address != 0);
-    choices[index].update_cb = NULL;
-    index++;
-    choices[index].id = 20;
-    choices[index].label = curr_lang->s_Save_Quit;
-    choices[index].value = "";
-    choices[index].enabled = (ACTIVE_FILE->save_address != 0);
-    choices[index].update_cb = NULL;
-    index++;
-    choices[index].id = 0x0F0F0F0E;
-    choices[index].label = "-";
-    choices[index].value = "-";
-    choices[index].enabled = -1;
-    choices[index].update_cb = NULL;
-    index++;
-    choices[index].id = 30;
-    choices[index].label = curr_lang->s_Reload;
-    choices[index].value = "";
-    choices[index].enabled = 1;
-    choices[index].update_cb = NULL;
-    index++;
-    choices[index].id = 40;
-    choices[index].label = curr_lang->s_Options;
-    choices[index].value = "";
-    choices[index].enabled = 1;
-    choices[index].update_cb = NULL;
-    index++;
-    choices[index].id = 55;
-    choices[index].label = "Turbo Fire";
-    choices[index].value = turbo_badge;
-    choices[index].enabled = 1;
-    choices[index].update_cb = NULL;
-    index++;
-    static char cheat_badge[12];
-    if ((ACTIVE_FILE->cheat_count != 0) && (cheat_update_support)) {
-        uint8_t n = (ACTIVE_FILE->cheat_count < MAX_CHEAT_CODES) ? (uint8_t)ACTIVE_FILE->cheat_count : (uint8_t)MAX_CHEAT_CODES;
-        snprintf(cheat_badge, sizeof(cheat_badge), "%u/%u", (unsigned)count_active_cheats(ACTIVE_FILE), (unsigned)n);
-        choices[index].id = 60;
-        choices[index].label = curr_lang->s_Cheat_Codes;
-        choices[index].value = cheat_badge;
-        choices[index].enabled = 1;
-        choices[index].update_cb = NULL;
-        index++;
-    }
-    choices[index].id = 0x0F0F0F0E;
-    choices[index].label = "-";
-    choices[index].value = "-";
-    choices[index].enabled = -1;
-    choices[index].update_cb = NULL;
-    index++;
-    choices[index].id = 90;
-    choices[index].label = curr_lang->s_Power_off;
-    choices[index].value = "";
-    choices[index].enabled = 1;
-    choices[index].update_cb = NULL;
-    index++;
-    choices[index].id = 0x0F0F0F0E;
-    choices[index].label = "-";
-    choices[index].value = "-";
-    choices[index].enabled = -1;
-    choices[index].update_cb = NULL;
-    index++;
-    choices[index].id = 100;
-    choices[index].label = curr_lang->s_Quit_to_menu;
-    choices[index].value = "";
-    choices[index].enabled = 1;
-    choices[index].update_cb = NULL;
-    index++;
-    choices[index].id = 0x0F0F0F0F;
-    choices[index].label = "LAST";
-    choices[index].value = "LAST";
-    choices[index].enabled = 0xFFFF;
-    choices[index].update_cb = NULL;
-#else
-    odroid_dialog_choice_t choices[] = {
-        // {0, "Continue", "",  1, NULL},
-        {10, curr_lang->s_Save_Cont, "", (ACTIVE_FILE->save_address != 0) ? 1 : -1, NULL},
-        {20, curr_lang->s_Save_Quit, "", (ACTIVE_FILE->save_address != 0) ? 1 : -1, NULL},
-        ODROID_DIALOG_CHOICE_SEPARATOR,
-        {30, curr_lang->s_Reload, "", 1, NULL},
-        {40, curr_lang->s_Options, "", 1, NULL},
-        {55, "Turbo Fire", turbo_badge, 1, NULL},
-        ODROID_DIALOG_CHOICE_SEPARATOR,
-        {90, curr_lang->s_Power_off, "", 1, NULL},
-        ODROID_DIALOG_CHOICE_SEPARATOR,
-        {100, curr_lang->s_Quit_to_menu, "", 1, NULL},
-        ODROID_DIALOG_CHOICE_LAST,
-    };
-#endif
-    //Del Some item
-    if (ACTIVE_FILE->save_address == 0)
-    {
-        int total_choices = get_dialog_items_count(choices);
-        for (int i = 0; i <= total_choices - 3; i++)
-        {
-            choices[i] = choices[i + 3];
-        }
-    }
-
-    power_tier_t prev_tier = power_get_tier();
-    odroid_audio_mute(true);
-    audio_set_menu_pause(true);
-    /* Drop to P0 (64 MHz HSI, VOS3, PLL1 OFF) while sitting in the pause menu */
-    power_set_tier(POWER_TIER_P0_64M);
-
-    int r = odroid_overlay_dialog(curr_lang->s_Retro_Go_options, choices, 0, &_repaint);
-
-    // Clear startup file so we boot into the retro-go gui
-    odroid_settings_StartupFile_set(NULL);
-
-    switch (r)
-    {
-    case 10:
-        power_set_tier(POWER_TIER_P4_280M);
-        odroid_system_emu_save_state(0);
-        break;
-    case 20:
-        power_set_tier(POWER_TIER_P4_280M);
-        odroid_system_emu_save_state(0);
-        odroid_system_switch_app(0);
-        break;
-    case 30:
-        power_set_tier(POWER_TIER_P4_280M);
-        odroid_system_emu_load_state(0);
-        break; // TODO: Reload emulator?
-    case 40:
-        odroid_overlay_game_settings_menu(extra_options, &_repaint);
-        break;
-    case 50:
-        odroid_overlay_game_debug_menu(&_repaint);
-        break;
-    case 55:
-        show_turbo_fire_dialog(&_repaint);
-        break;
-#if CHEAT_CODES == 1
-    case 60:
-        show_cheat_dialog(&_repaint);
-        break;
-#endif
-    case 90:
-        power_set_tier(POWER_TIER_P4_280M);
-#if OFF_SAVESTATE == 1
-        // Slot 1 is a common slot used only for power off/power on
-        odroid_system_emu_save_state(1);
-#else
-        odroid_system_emu_save_state(0);
-#endif
-        odroid_system_sleep();
-        break;
-    case 100:
-        odroid_system_switch_app(0);
-        break;
-    }
-
-    // Required to reset the timestamps (we don't run a background stats task)
-    (void)odroid_system_get_stats();
-
-    power_set_tier(prev_tier);
-    audio_set_menu_pause(false);
-    odroid_audio_mute(false);
-
-    return r;
-}
-
-#endif

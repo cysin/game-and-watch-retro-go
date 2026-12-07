@@ -83,23 +83,26 @@ void *rg_realloc(void *ptr, size_t size)
     }
 
     uint32_t *p = ((uint32_t *) ptr) - 1;
+    uint32_t old_size = p[0];
+    uint32_t *new_p = realloc(p, size + sizeof(uint32_t));
+    if (!new_p) {
+        return NULL;
+    }
 
-    alloc_data.total_alloc_bytes -= p[0];
-    alloc_data.total_alloc_bytes_actual -= p[0] + sizeof(uint32_t);
-
-    alloc_data.total_alloc_bytes += size;
-    alloc_data.total_alloc_bytes_actual += size + sizeof(uint32_t);
+    alloc_data.total_alloc_bytes = alloc_data.total_alloc_bytes - old_size + size;
+    alloc_data.total_alloc_bytes_actual = alloc_data.total_alloc_bytes_actual - old_size + size;
+    new_p[0] = size;
 
 #ifdef DEBUG_RG_ALLOC_PRINT
-    printf("R %d=>%d %d %d %p\n",
-            old_size,
-            size,
-            alloc_data.total_alloc_bytes,
-            alloc_data.total_alloc_bytes_actual,
-            p);
+    printf("R %lu=>%u %u %u %p\n",
+            (unsigned long)old_size,
+            (unsigned)size,
+            (unsigned)alloc_data.total_alloc_bytes,
+            (unsigned)alloc_data.total_alloc_bytes_actual,
+            new_p);
 #endif
 
-    return realloc(p, size);
+    return &new_p[1];
 }
 
 #endif

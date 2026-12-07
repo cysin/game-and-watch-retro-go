@@ -7,24 +7,37 @@
 static const uint8_t backlightLevels[] = {128, 130, 133, 139, 149, 162, 178, 198, 222, 255};
 static odroid_display_backlight_t backlightLevel = ODROID_BACKLIGHT_LEVEL6;
 static bool display_dimmed = false;
-static odroid_display_rotation_t rotationMode = ODROID_DISPLAY_ROTATION_OFF;
 static odroid_display_scaling_t scalingMode = ODROID_DISPLAY_SCALING_FULL;
 static odroid_display_filter_t filterMode = ODROID_DISPLAY_FILTER_SHARP;
 
-short odroid_display_queue_update(odroid_video_frame_t *frame, odroid_video_frame_t *previousFrame)
-{
-    return SCREEN_UPDATE_FULL;
-}
-
 void odroid_display_write_rect(short left, short top, short width, short height, short stride, const uint16_t* buffer)
 {
+    if (width <= 0 || height <= 0 || left >= GW_LCD_WIDTH || top >= GW_LCD_HEIGHT) {
+        return;
+    }
+
+    short x0 = left;
+    short src_x0 = 0;
+    if (x0 < 0) {
+        src_x0 = -x0;
+        width -= src_x0;
+        x0 = 0;
+    }
+    if (x0 + width > GW_LCD_WIDTH) {
+        width = GW_LCD_WIDTH - x0;
+    }
+    if (width <= 0) {
+        return;
+    }
+
     pixel_t *dest = lcd_get_active_buffer();
 
     for (short y = 0; y < height; y++) {
-        if ((y + top) >= GW_LCD_WIDTH) 
-            return;
-        pixel_t *dest_row = &dest[(y + top) * GW_LCD_WIDTH + left];
-        memcpy(dest_row, &buffer[y * stride], width * sizeof(pixel_t));
+        short dy = top + y;
+        if (dy < 0) continue;
+        if (dy >= GW_LCD_HEIGHT) break;
+        pixel_t *dest_row = &dest[dy * GW_LCD_WIDTH + x0];
+        memcpy(dest_row, &buffer[y * stride + src_x0], width * sizeof(pixel_t));
     }
 }
 
@@ -32,11 +45,6 @@ void odroid_display_write_rect(short left, short top, short width, short height,
 void odroid_display_write(short left, short top, short width, short height, const uint16_t* buffer)
 {
     odroid_display_write_rect(left, top, width, height, width, buffer);
-}
-
-void odroid_display_force_refresh(void)
-{
-    // forceVideoRefresh = true;
 }
 
 odroid_display_backlight_t odroid_display_get_backlight()
@@ -101,7 +109,6 @@ void odroid_display_init()
 
     scalingMode = odroid_settings_DisplayScaling_get();
     filterMode = odroid_settings_DisplayFilter_get();
-    rotationMode = odroid_settings_DisplayRotation_get();
 
     printf("LCD init done.\n");
 }

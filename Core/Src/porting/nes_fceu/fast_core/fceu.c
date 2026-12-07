@@ -313,6 +313,7 @@ readfunc FASTAPASS(1) GetReadHandler(int32 a)
 				return StatusRead;
 			if ((a == 0x4016) || (a == 0x4017))
 				return JPRead;
+#if !defined(TARGET_GNW) || (defined(ENABLE_NES_FDS) && (ENABLE_NES_FDS == 1))
 			else if (a == 0x4030)
 				return FDSRead4030;
 			else if (a == 0x4031)
@@ -325,6 +326,7 @@ readfunc FASTAPASS(1) GetReadHandler(int32 a)
 				return FDSWaveRead;
 			else if ((a >= 0x4090) && (a <= 0x4092))
 				return FDSSRead;
+#endif
 	}
 
 	return ANull;
@@ -364,6 +366,7 @@ uint8 fceu_read(int32 a) {
 				return StatusRead(a);
 			if ((a == 0x4016) || (a == 0x4017))
 				return JPRead(a);
+#if !defined(TARGET_GNW) || (defined(ENABLE_NES_FDS) && (ENABLE_NES_FDS == 1))
 			else if (a == 0x4030)
 				return FDSRead4030(a);
 			else if (a == 0x4031)
@@ -376,6 +379,7 @@ uint8 fceu_read(int32 a) {
 				return FDSWaveRead(a);
 			else if ((a >= 0x4090) && (a <= 0x4092))
 				return FDSSRead(a);
+#endif
 	}
 
 	return(X.DB);
@@ -522,10 +526,12 @@ writefunc FASTAPASS(1) GetWriteHandler(int32 a)
 				return B4016;
 			} else if (a == 0x4017) {
 				return Write_IRQFM;
+#if !defined(TARGET_GNW) || (defined(ENABLE_NES_FDS) && (ENABLE_NES_FDS == 1))
 			} else if ((a >= 0x4040) && (a < 0x4080)) {
 				return FDSWaveWrite;
 			} else if ((a >= 0x4080) && (a <= 0x408A)) {
 				return FDSSWrite;
+#endif
 			}
 	}
 
@@ -598,12 +604,14 @@ void fceu_write(int32 a,uint8 v) {
 			} else if (a == 0x4017) {
 				Write_IRQFM(a,v);
 				return;
+#if !defined(TARGET_GNW) || (defined(ENABLE_NES_FDS) && (ENABLE_NES_FDS == 1))
 			} else if ((a >= 0x4040) && (a < 0x4080)) {
 				FDSWaveWrite(a,v);
 				return;
 			} else if ((a >= 0x4080) && (a <= 0x408A)) {
 				FDSSWrite(a,v);
 				return;
+#endif
 			}
 	}
 }
@@ -763,8 +771,10 @@ FCEUGI *FCEUI_LoadGame(const char *name, const uint8_t *databuf, size_t databufs
    if (NSFLoad(name, (const char *)databuf, databufsize))
       goto endlseq;
 #endif
+#if defined(ENABLE_NES_FDS) && (ENABLE_NES_FDS == 1)
    if (FDSLoad(name, (const char *)databuf, databufsize))
       goto endlseq;
+#endif
 
    FCEU_PrintError("An error occurred while loading the file.\n");
    return NULL;

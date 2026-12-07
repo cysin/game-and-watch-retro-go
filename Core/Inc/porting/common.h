@@ -30,6 +30,7 @@ uint8_t common_emu_dvfs_get_raw_pct(void);
 uint8_t common_cpumon_get_wfi_pct(void);
 void common_power_note_activity(void);
 bool common_power_check_idle(bool has_input, bool allow_ingame_sleep);
+bool common_emu_power_profile_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat);
 
 typedef struct {
     uint last_busy;

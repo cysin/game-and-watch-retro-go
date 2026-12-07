@@ -11,10 +11,11 @@
 #include "gw_linker.h"
 #include "odroid_audio.h"
 #include "rg_i18n.h"
+#include "rg_ui_njemu.h"
+#include "emu_interface.h"
+#include "gw_input.h"
+#include "rom_manager.h"
 #include "gw_multisync.h"
-#ifdef SALEAE_DEBUG_SIGNALS
-#include "gw_debug.h"
-#endif
 
 #if ENABLE_SCREENSHOT
 uint16_t framebuffer_capture[GW_LCD_WIDTH * GW_LCD_HEIGHT]  __attribute__((section (".fbflash"))) __attribute__((aligned(4096)));
@@ -37,12 +38,6 @@ const uint8_t volume_tbl[ODROID_AUDIO_VOLUME_MAX + 1] = {
     (uint8_t)(UINT8_MAX * 1.00f),
 };
 
-bool odroid_netplay_quick_start(void)
-{
-    return true;
-}
-
-// TODO: Move to own file
 void odroid_audio_mute(bool mute)
 {
     if (mute) {
@@ -162,123 +157,123 @@ static bool ingame_overlay_loop() {
  * Note: No pending LCD swaps are allowed when calling this function.
  *       This is to ensure a stutter free handling of the in-game overlays.
  */
+static bool pause_hint_active = false;
+static void_callback_t active_menu_repaint_cb = NULL;
+
+static void common_menu_repaint_wrapper(void) {
+    ingame_overlay_loop();
+    if (active_menu_repaint_cb) active_menu_repaint_cb();
+}
+
 void common_emu_input_loop(odroid_gamepad_state_t *joystick, odroid_dialog_choice_t *game_options, void_callback_t repaint) {
+    (void)game_options;
     rg_app_desc_t *app = odroid_system_get_app();
     static emu_speedup_t last_speedup = SPEEDUP_1_5x;
     static int8_t last_key = -1;
     static bool pause_pressed = false;
     static bool macro_activated = false;
+    static uint32_t pause_down_ms = 0;
     static uint8_t clear_frames = 0;
-
-    void _repaint() {
-        ingame_overlay_loop();
-        repaint();
-    }
 
     common_power_check_idle(joystick->bitmask != 0, true);
 
-    if(joystick->values[ODROID_INPUT_VOLUME]){  // PAUSE/SET button
-        // PAUSE/SET has been pressed, checking additional inputs for macros
-        pause_pressed = true;
-        if(last_key < 0) {
-            if (joystick->values[ODROID_INPUT_POWER]){
-                // Do NOT save-state and then poweroff
-                last_key = ODROID_INPUT_POWER;
+    if (joystick->values[GW_BTN_PAUSE]) {
+        if (!pause_pressed) {
+            pause_pressed = true;
+            pause_down_ms = get_elapsed_time();
+        }
+        /* Show floating shortcut legend pill after holding PAUSE/SET for 220 ms */
+        pause_hint_active = (get_elapsed_time_since(pause_down_ms) >= 220u);
+
+        if (last_key < 0) {
+            if (joystick->values[GW_BTN_POWER]) {
+                /* Do NOT save-state and then poweroff */
+                last_key = GW_BTN_POWER;
+                pause_hint_active = false;
                 audio_stop_playing();
                 odroid_system_sleep();
             }
-            else if(joystick->values[ODROID_INPUT_START]){ // GAME button
+            else if (joystick->values[GW_BTN_GAME]) {
 #if ENABLE_SCREENSHOT
-                printf("Capturing screenshot...\n");
                 odroid_audio_mute(true);
                 lcd_sleep_while_swap_pending();
-                store_save((uint8_t *) framebuffer_capture, lcd_get_inactive_buffer(), sizeof(framebuffer_capture));
+                store_save((uint8_t *)framebuffer_capture, lcd_get_inactive_buffer(), sizeof(framebuffer_capture));
                 set_ingame_overlay(INGAME_OVERLAY_SC);
                 odroid_audio_mute(false);
                 common_emu_state.startup_frames = 0;
-                printf("Screenshot captured\n");
-#else
-                printf("Screenshot support is disabled\n");
 #endif
-                last_key = ODROID_INPUT_START;
+                last_key = GW_BTN_GAME;
             }
-            else if(joystick->values[ODROID_INPUT_SELECT]){ // TIME button
-                // Toggle Speedup
-                last_key = ODROID_INPUT_SELECT;
-                if(app->speedupEnabled == SPEEDUP_1x) {
+            else if (joystick->values[GW_BTN_TIME]) {
+                /* Toggle Speedup */
+                last_key = GW_BTN_TIME;
+                if (app->speedupEnabled == SPEEDUP_1x) {
                     app->speedupEnabled = last_speedup;
-                }
-                else {
+                } else {
                     last_speedup = app->speedupEnabled;
                     app->speedupEnabled = SPEEDUP_1x;
                 }
                 set_ingame_overlay(INGAME_OVERLAY_SPEEDUP);
             }
-            else if(joystick->values[ODROID_INPUT_LEFT]){
-                // Volume Up
-                last_key = ODROID_INPUT_LEFT;
+            else if (joystick->values[GW_BTN_LEFT]) {
+                last_key = GW_BTN_LEFT;
                 int8_t level = odroid_audio_volume_get();
                 if (level > ODROID_AUDIO_VOLUME_MIN) odroid_audio_volume_set(--level);
                 set_ingame_overlay(INGAME_OVERLAY_VOLUME);
             }
-            else if(joystick->values[ODROID_INPUT_RIGHT]){
-                // Volume Down
-                last_key = ODROID_INPUT_RIGHT;
+            else if (joystick->values[GW_BTN_RIGHT]) {
+                last_key = GW_BTN_RIGHT;
                 int8_t level = odroid_audio_volume_get();
                 if (level < ODROID_AUDIO_VOLUME_MAX) odroid_audio_volume_set(++level);
                 set_ingame_overlay(INGAME_OVERLAY_VOLUME);
             }
-            else if(joystick->values[ODROID_INPUT_UP]){
-                // Brightness Up
-                last_key = ODROID_INPUT_UP;
+            else if (joystick->values[GW_BTN_UP]) {
+                last_key = GW_BTN_UP;
                 int8_t level = odroid_display_get_backlight();
                 if (level < ODROID_BACKLIGHT_LEVEL_COUNT - 1) odroid_display_set_backlight(++level);
                 set_ingame_overlay(INGAME_OVERLAY_BRIGHTNESS);
             }
-            else if(joystick->values[ODROID_INPUT_DOWN]){
-                // Brightness Down
-                last_key = ODROID_INPUT_DOWN;
+            else if (joystick->values[GW_BTN_DOWN]) {
+                last_key = GW_BTN_DOWN;
                 int8_t level = odroid_display_get_backlight();
                 if (level > 0) odroid_display_set_backlight(--level);
                 set_ingame_overlay(INGAME_OVERLAY_BRIGHTNESS);
             }
-            else if(joystick->values[ODROID_INPUT_A]){
-                // Save State
-                last_key = ODROID_INPUT_A;
+            else if (joystick->values[GW_BTN_A]) {
+                last_key = GW_BTN_A;
                 odroid_audio_mute(true);
-
-                // Call ingame overlay so that the save icon gets displayed first.
                 set_ingame_overlay(INGAME_OVERLAY_SAVE);
-
+                power_set_tier(POWER_TIER_P4_280M);
                 odroid_system_emu_save_state(0);
                 odroid_audio_mute(false);
                 common_emu_state.startup_frames = 0;
             }
-            else if(joystick->values[ODROID_INPUT_B]){
-                // Load State
-                last_key = ODROID_INPUT_B;
-                odroid_system_emu_load_state(0);
-                common_emu_state.startup_frames = 0;
-                set_ingame_overlay(INGAME_OVERLAY_LOAD);
+            else if (joystick->values[GW_BTN_B]) {
+                /* Guard against loading an empty/erased flash save slot */
+                last_key = GW_BTN_B;
+                if (emu_file_has_save(ACTIVE_FILE)) {
+                    power_set_tier(POWER_TIER_P4_280M);
+                    odroid_system_emu_load_state(0);
+                    common_emu_state.startup_frames = 0;
+                    set_ingame_overlay(INGAME_OVERLAY_LOAD);
+                }
             }
-            else if(joystick->values[ODROID_INPUT_X]){
-                last_key = ODROID_INPUT_X;
+            else if (joystick->values[GW_BTN_START]) {
+                last_key = GW_BTN_START;
                 odroid_audio_mute(true);
-                //change turbo
-                uint8_t turbo_key = odroid_settings_turbo_buttons_get();
-                turbo_key ^= 1;
-                odroid_settings_turbo_buttons_set(turbo_key);
+                uint8_t turbo_key = (uint8_t)odroid_settings_turbo_buttons_get();
+                turbo_key ^= 1u;
+                odroid_settings_turbo_buttons_set((int8_t)turbo_key);
                 set_ingame_overlay(INGAME_OVERLAY_BUTTON_A);
                 odroid_audio_mute(false);
                 common_emu_state.startup_frames = 0;
             }
-            else if(joystick->values[ODROID_INPUT_Y]){
-                last_key = ODROID_INPUT_Y;
+            else if (joystick->values[GW_BTN_SELECT]) {
+                last_key = GW_BTN_SELECT;
                 odroid_audio_mute(true);
-                //change turbo
-                uint8_t turbo_key = odroid_settings_turbo_buttons_get();
-                turbo_key ^= 2;
-                odroid_settings_turbo_buttons_set(turbo_key);
+                uint8_t turbo_key = (uint8_t)odroid_settings_turbo_buttons_get();
+                turbo_key ^= 2u;
+                odroid_settings_turbo_buttons_set((int8_t)turbo_key);
                 set_ingame_overlay(INGAME_OVERLAY_BUTTON_B);
                 odroid_audio_mute(false);
                 common_emu_state.startup_frames = 0;
@@ -290,21 +285,18 @@ void common_emu_input_loop(odroid_gamepad_state_t *joystick, odroid_dialog_choic
             if (!joystick->values[last_key]) {
                 last_key = -1;
             }
-
-            // Consume all inputs so it doesn't get passed along to the
-            // running emulator
-            memset(joystick, '\x00', sizeof(odroid_gamepad_state_t));
         }
 
-        // Refresh the last_overlay_time so that it won't disappear until after
-        // PAUSE/SET has been released.
+        /* Immediate input isolation: never leak buttons to gameplay while PAUSE/SET is held */
+        memset(joystick, 0, sizeof(odroid_gamepad_state_t));
         common_emu_state.last_overlay_time = get_elapsed_time();
     }
-    else if (pause_pressed && !joystick->values[ODROID_INPUT_VOLUME] && !macro_activated){
-        // PAUSE/SET has been released without performing any macro. Launch menu
+    else if (pause_pressed && !joystick->values[GW_BTN_PAUSE] && !macro_activated) {
+        /* Short tap of PAUSE/SET -> launch NJEMU flat multi-tab pause menu */
         pause_pressed = false;
-
-        odroid_overlay_game_menu(game_options, _repaint);
+        pause_hint_active = false;
+        active_menu_repaint_cb = repaint;
+        njemu_pause_menu(common_menu_repaint_wrapper);
         clear_frames = 2;
 
         common_emu_state.startup_frames = 0;
@@ -313,7 +305,11 @@ void common_emu_input_loop(odroid_gamepad_state_t *joystick, odroid_dialog_choic
         cpumon_stats.last_busy = 0;
         common_power_note_activity();
     }
-    else if (!joystick->values[ODROID_INPUT_VOLUME]){
+    else if (!joystick->values[GW_BTN_PAUSE]) {
+        if (pause_hint_active) {
+            pause_hint_active = false;
+            clear_frames = 2;
+        }
         pause_pressed = false;
         macro_activated = false;
         last_key = -1;
@@ -420,9 +416,6 @@ void common_emu_sound_sync(bool use_nops) {
     }
 
     if (!common_emu_state.skip_frames) {
-#ifdef SALEAE_DEBUG_SIGNALS
-        HAL_GPIO_WritePin(DEBUG_PORT_PIN_4, DEBUG_PIN_4, GPIO_PIN_SET);
-#endif
         if (audio_is_hw_active()) {
             if (sync_last_dma_counter == 0) {
                 sync_last_dma_counter = dma_counter;
@@ -455,13 +448,7 @@ void common_emu_sound_sync(bool use_nops) {
             }
             sync_last_dma_counter = dma_counter;
         }
-#ifdef SALEAE_DEBUG_SIGNALS
-        HAL_GPIO_WritePin(DEBUG_PORT_PIN_4, DEBUG_PIN_4, GPIO_PIN_RESET);
-#endif
     }
-#ifdef SALEAE_DEBUG_SIGNALS
-    HAL_GPIO_TogglePin(DEBUG_PORT_PIN_5, DEBUG_PIN_5);
-#endif
 }
 
 bool common_emu_sound_loop_is_muted() {
@@ -485,7 +472,7 @@ void common_emu_dvfs_reset(power_tier_t initial_tier) {
     dvfs_last_pct = 50;
     dvfs_high_streak = 0;
     dvfs_low_streak = 0;
-    if (odroid_settings_power_profile_get() == 2) {
+    if (odroid_settings_effective_power_profile_get() == 2) {
         power_set_tier(POWER_TIER_P4_280M);
     } else {
         power_set_tier(initial_tier);
@@ -510,7 +497,7 @@ uint8_t common_cpumon_get_wfi_pct(void) {
 void common_emu_dvfs_update(uint32_t busy_cycles, bool frame_skipped,
                             power_tier_t min_tier, power_tier_t max_tier) {
     rg_app_desc_t *app = odroid_system_get_app();
-    uint8_t profile = odroid_settings_power_profile_get();
+    uint8_t profile = odroid_settings_effective_power_profile_get();
     power_tier_t cur = power_get_tier();
 
     uint32_t fps = (common_emu_state.frame_time_10us >= 1900) ? 50u : 60u;
@@ -636,6 +623,26 @@ bool common_power_check_idle(bool has_input, bool allow_ingame_sleep) {
     return false;
 }
 
+bool common_emu_power_profile_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat) {
+    (void)repeat;
+    if (ACTIVE_FILE != NULL) {
+        static const char * const ov_labels[4] = { "Global", "Auto Eco", "Max Batt", "Perf 280M" };
+        uint8_t ov = odroid_settings_rom_power_override_get(ACTIVE_FILE->id);
+        if (event == ODROID_DIALOG_NEXT)      ov = (uint8_t)((ov + 1u) % 4u);
+        else if (event == ODROID_DIALOG_PREV) ov = (uint8_t)((ov + 3u) % 4u);
+        odroid_settings_rom_power_override_set(ACTIVE_FILE->id, ov);
+        strcpy(option->value, ov_labels[ov]);
+    } else {
+        static const char * const labels[3] = { "Auto Eco", "Max Batt", "Perf 280M" };
+        uint8_t p = odroid_settings_power_profile_get();
+        if (event == ODROID_DIALOG_NEXT)      p = (uint8_t)((p + 1u) % 3u);
+        else if (event == ODROID_DIALOG_PREV) p = (uint8_t)((p + 2u) % 3u);
+        odroid_settings_power_profile_set(p);
+        strcpy(option->value, labels[p]);
+    }
+    return event == ODROID_DIALOG_ENTER;
+}
+
 /* DWT counter used to measure time execution */
 volatile unsigned int *DWT_CONTROL = (unsigned int *)0xE0001000;
 volatile unsigned int *DWT_CYCCNT = (unsigned int *)0xE0001004;
@@ -739,7 +746,6 @@ static void draw_rectangle(pixel_t *fb, uint16_t x1, uint16_t y1, uint16_t x2, u
     }
 }
 
-__attribute__((optimize("unroll-loops")))
 static void draw_darken_rectangle(pixel_t *fb, uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2){
     for(uint16_t i=y1; i < y2; i++){
         for(uint16_t j=x1; j < x2; j++){
@@ -748,7 +754,6 @@ static void draw_darken_rectangle(pixel_t *fb, uint16_t x1, uint16_t y1, uint16_
     }
 }
 
-__attribute__((optimize("unroll-loops")))
 static void draw_darken_rounded_rectangle(pixel_t *fb, uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2){
     // *1 is inclusive, *2 is exclusive
     uint16_t h = y2 - y1;
@@ -833,6 +838,13 @@ void common_ingame_overlay(void) {
     if (percentage <= 15) {
         if ((get_elapsed_time() % 1000) < 300)
             odroid_overlay_draw_battery(150, 90);
+    }
+
+    if (pause_hint_active) {
+        draw_darken_rectangle(fb, 6, 218, 314, 236);
+        i18n_draw_text_line(12, 221, 296,
+                            "A:Save  B:Load  U/D:Lit  L/R:Vol  T:Spd",
+                            C_GW_YELLOW, C_BLACK, 1, curr_lang);
     }
 
     switch(common_emu_state.overlay)

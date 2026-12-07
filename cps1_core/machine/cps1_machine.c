@@ -57,6 +57,30 @@ void cps1_set_z80_mute_skip(int enable)
     cps1_z80_mute_skip = enable ? 1u : 0u;
 }
 
+void cps1_set_dip(int bank, uint8_t val)
+{
+    if (bank >= 0 && bank < 3) {
+        dips[bank] = val;
+    }
+}
+
+uint8_t cps1_get_dip(int bank)
+{
+    return (bank >= 0 && bank < 3) ? dips[bank] : 0xffu;
+}
+
+void cps1_get_default_dips(uint8_t out[3])
+{
+    if (!out) return;
+    if (cps1_hdr) {
+        out[0] = cps1_hdr->default_dips[0] ? cps1_hdr->default_dips[0] : 0xffu;
+        out[1] = cps1_hdr->default_dips[1] ? cps1_hdr->default_dips[1] : 0xffu;
+        out[2] = cps1_hdr->default_dips[2] ? cps1_hdr->default_dips[2] : 0xffu;
+    } else {
+        out[0] = out[1] = out[2] = 0xffu;
+    }
+}
+
 /* Audio mix scratch for YM2151 + OKI6295 mono output */
 static int32_t  snd_mix_buf[512];
 

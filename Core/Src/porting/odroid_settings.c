@@ -3,6 +3,7 @@
 
 #include "odroid_system.h"
 #include "odroid_settings.h"
+#include "rom_manager.h"
 #include "main.h"
 #include "rg_i18n.h"
 #include "appid.h"
@@ -12,692 +13,567 @@
 #define MAX_CHEAT_CODES 32
 #endif
 
-#define CONFIG_MAGIC 0xcafef00d
-#define ODROID_APPID_COUNT APPID_COUNT
+#if (MAX_CHEAT_CODES > 32)
+#error MAX_CHEAT_CODES must be <= 32 for 32-bit active_cheats bitmask
+#endif
 
-#if !defined  (COVERFLOW)
-  #define COVERFLOW 0
-#endif /* COVERFLOW */
-// Global
-#if !defined (CHEAT_CODES)
-#define CHEAT_CODES 0
-#endif
-#if !defined (CODEPAGE)
-#define CODEPAGE 1252
-#endif
-#if !defined (UICODEPAGE)
-#define UICODEPAGE 1252
-#endif
-static const char* Key_RomFilePath  = "RomFilePath";
-static const char* Key_AudioSink    = "AudioSink";
+#define CONFIG_MAGIC      0xcafef00dU
+#define CONFIG_VERSION_10 10U
+#define CONFIG_VERSION    11U
 
-// Per-app
-static const char* Key_DispRotation = "DistRotation";
+#define CONFIG_ROM_SLOTS  ((ROM_COUNT) > 192 ? 192 : ((ROM_COUNT) > 0 ? (ROM_COUNT) : 1))
 
 typedef struct app_config {
-    uint8_t region;
-    uint8_t palette;
     uint8_t disp_scaling;
     uint8_t disp_filter;
-    uint8_t disp_overscan;
-    uint8_t sprite_limit;
 } app_config_t;
 
-#if CHEAT_CODES == 1
-#if (MAX_CHEAT_CODES > 32)
-#error MAX_CHEAT_CODES is assumed to be 32. Changing this value requires adjusting the type of active_cheat_codes below
-#endif
-typedef struct rom_config {
-    uint32_t active_cheat_codes; // A bit array for which cheat codes in retro_emulator_file_t.cheat_codes are active for this rom
-} rom_config_t;
-#endif
+/* Legacy v10 header prefix (for clean v10 -> v11 global preference migration) */
+typedef struct {
+    uint32_t magic;
+    uint8_t  version;
+    uint8_t  backlight;
+    uint8_t  start_action;
+    uint8_t  volume;
+    uint8_t  font_size;
+    uint8_t  theme;
+    uint8_t  colors;
+    uint8_t  turbo_buttons;
+    uint8_t  turbo_interval;
+    uint8_t  fc_gametime_mode;
+    uint8_t  cps1_gametime_mode;
+    uint8_t  power_profile;
+    uint8_t  fc_audio_rate;
+    uint8_t  cps1_z80_mute_skip;
+    uint8_t  auto_dim_mode;
+    uint8_t  ingame_sleep_mode;
+    uint8_t  font;
+} persistent_config_v10_prefix_t;
 
 typedef struct persistent_config {
     uint32_t magic;
-    uint8_t version;
+    uint8_t  version;
 
-    uint8_t backlight;
-    uint8_t start_action;
-    uint8_t volume;
-    uint8_t font_size;
-    uint8_t theme;
-    uint8_t colors;
-    uint8_t turbo_buttons;
-    uint8_t turbo_interval;      /* 0=30Hz, 1=20Hz, 2=15Hz (default), 3=10Hz, 4=6Hz */
-    uint8_t fc_gametime_mode;    /* 0=Start/Select, 1=Turbo A/B Hold (Zelda default) */
-    uint8_t cps1_gametime_mode;  /* 0=Auto(B3/AB)+T-A, 1=AB+T-A, 2=B3+T-A, 3=Turbo A/B */
-    uint8_t power_profile;       /* 0=Auto Eco, 1=Max Battery, 2=Performance (280M) */
-    uint8_t fc_audio_rate;       /* 0=24kHz Eco (default), 1=48kHz HQ */
-    uint8_t cps1_z80_mute_skip;  /* 0=Off, 1=On (skip Z80 when muted, default) */
-    uint8_t auto_dim_mode;       /* 0=Off, 1=30s, 2=60s (default) */
-    uint8_t ingame_sleep_mode;   /* 0=Off, 1=5m (default), 2=10m */
-    uint8_t font;
-    uint8_t lang;
-    uint8_t startup_app;
-    uint8_t cpu_oc_level;
-    void *startup_file;
+    uint8_t  backlight;
+    uint8_t  volume;
+    uint8_t  font_size;
+    uint8_t  colors;
+    uint8_t  font;
+    uint8_t  turbo_buttons;       /* Global default: 0=Off, 1=A, 2=B, 3=A+B */
+    uint8_t  turbo_interval;      /* Global default: 0=24Hz, 1=20Hz, 2=15Hz, 3=10Hz, 4=6Hz */
+    uint8_t  fc_gametime_mode;    /* Global default: 0=Start/Sel, 1=Turbo A/B Hold */
+    uint8_t  cps1_gametime_mode;  /* Global default: 0=Auto+T-A, 1=AB+T-A, 2=B3+T-A, 3=Turbo A/B */
+    uint8_t  power_profile;       /* Global default: 0=Auto Eco, 1=Max Batt, 2=Perf 280M */
+    uint8_t  fc_audio_rate;       /* Global default: 0=24kHz Eco, 1=48kHz HQ */
+    uint8_t  cps1_z80_mute_skip;  /* Global default: 0=Off, 1=On */
+    uint8_t  auto_dim_mode;       /* 0=Off, 1=30s, 2=60s */
+    uint8_t  ingame_sleep_mode;   /* 0=Off, 1=5m, 2=10m */
+    bool     debug_clock_always_on;
+    bool     multisync_debug;
+
+    void    *startup_file;
 
     uint16_t main_menu_timeout_s;
     uint16_t main_menu_selected_tab;
     uint16_t main_menu_cursor;
-
-    bool debug_clock_always_on;
-    bool multisync_debug;
+    uint16_t last_played_rom_id;  /* 0xFFFF = none */
+    uint16_t recent_counter;
 
     app_config_t app[APPID_COUNT];
-
-#if CHEAT_CODES == 1
-    rom_config_t rom[ROM_COUNT]; // index is the same as 'id' in retro_emulator_file_t
-#endif
+    rom_config_t rom[CONFIG_ROM_SLOTS];
 
     uint32_t crc32;
 } persistent_config_t;
 
-static const persistent_config_t persistent_config_default = {
-    .magic = CONFIG_MAGIC,
-    .version = 10,
+_Static_assert(sizeof(rom_config_t) == 20, "rom_config_t must remain 20 bytes");
+_Static_assert(sizeof(persistent_config_t) <= 4096, "persistent_config_t exceeds 4KB CONFIGFLASH sector");
 
-    .backlight = ODROID_BACKLIGHT_LEVEL6,
-    .start_action = ODROID_START_ACTION_RESUME,
-    .volume = ODROID_AUDIO_VOLUME_MAX / 2, // Too high volume can cause brown out if the battery isn't connected.
-    .font_size = 8,
-    .theme = 2, //use as theme index
-    .colors = 0,
-    .turbo_buttons = 0,
-    .turbo_interval = 2,      // 15Hz (2f on / 2f off, NJEMU default)
-    .fc_gametime_mode = 1,    // GAME/TIME = dedicated Famicom Turbo A/B Hold on Zelda
-    .cps1_gametime_mode = 0,  // GAME = Auto(Btn3 or A+B), TIME = Turbo A Hold
-    .power_profile = 0,       // Auto Eco DVFS
-    .fc_audio_rate = 0,       // 24 kHz Eco default
-    .cps1_z80_mute_skip = 1,  // Skip CPS1 Z80 sound CPU when muted
-    .auto_dim_mode = 2,       // Auto-dim after 60s idle
-    .ingame_sleep_mode = 1,   // Auto save + Deep Sleep after 5m in-game idle
-    .font = 0,
-#if CODEPAGE==12521
-    .lang = 1,
-#elif CODEPAGE==12522
-    .lang = 2,
-#elif CODEPAGE==12523
-    .lang = 3,
-#elif CODEPAGE==12524
-    .lang = 4,
-#elif CODEPAGE==12525
-    .lang = 5,
-#elif CODEPAGE==12511
-    .lang = 6,
-#elif CODEPAGE==932
-    .lang = 10,
-#elif CODEPAGE==936
-    .lang = 7,
-#elif CODEPAGE==949
-    .lang = 9,
-#elif CODEPAGE==950
-    .lang = 8,
-#else
-    .lang = 0,
-#endif
-    .startup_app = 0,
-    .cpu_oc_level = 0,
-    .main_menu_timeout_s = 60 * 10, // Turn off after 10 minutes of idle time in the main menu
+static const persistent_config_t persistent_config_default = {
+    .magic                  = CONFIG_MAGIC,
+    .version                = CONFIG_VERSION,
+    .backlight              = ODROID_BACKLIGHT_LEVEL6,
+    .volume                 = ODROID_AUDIO_VOLUME_MAX / 2,
+    .font_size              = 8,
+    .colors                 = 0,
+    .font                   = 0,
+    .turbo_buttons          = 0,
+    .turbo_interval         = 2,   /* 15Hz (2f on / 2f off) */
+    .fc_gametime_mode       = 1,   /* GAME/TIME = dedicated Turbo A/B Hold */
+    .cps1_gametime_mode     = 0,   /* GAME = Auto(B3/AB), TIME = Turbo A Hold */
+    .power_profile          = 0,   /* Auto Eco DVFS */
+    .fc_audio_rate          = 0,   /* 24 kHz Eco */
+    .cps1_z80_mute_skip     = 1,   /* Skip CPS1 Z80 when muted */
+    .auto_dim_mode          = 2,   /* 60s */
+    .ingame_sleep_mode      = 1,   /* 5m */
+    .debug_clock_always_on  = false,
+    .multisync_debug        = false,
+    .startup_file           = NULL,
+    .main_menu_timeout_s    = 60 * 10,
     .main_menu_selected_tab = 0,
-    .main_menu_cursor = 0,
-    .debug_clock_always_on = false,
-    .multisync_debug = false,
+    .main_menu_cursor       = 0,
+    .last_played_rom_id     = 0xFFFFu,
+    .recent_counter         = 0,
     .app = {
-        {0}, // Launcher
-        {
-            .disp_scaling = ODROID_DISPLAY_SCALING_CUSTOM,
-            .disp_filter = ODROID_DISPLAY_FILTER_SHARP,
-        }, // NES (FC)
-        {
-            .disp_scaling = ODROID_DISPLAY_SCALING_FULL,
-            .disp_filter = ODROID_DISPLAY_FILTER_SHARP,
-        }, // CPS1
+        { 0, 0 },
+        { ODROID_DISPLAY_SCALING_CUSTOM, ODROID_DISPLAY_FILTER_SHARP },
+        { ODROID_DISPLAY_SCALING_FULL,   ODROID_DISPLAY_FILTER_SHARP },
     },
-#if CHEAT_CODES == 1
-    .rom = {{0}},
-#endif
+    .rom = {{ 0 }},
 };
 
-__attribute__((section (".configflash"))) __attribute__((aligned(4096))) persistent_config_t persistent_config_flash;
+__attribute__((section(".configflash"))) __attribute__((aligned(4096))) persistent_config_t persistent_config_flash;
 persistent_config_t persistent_config_ram;
 
-void odroid_settings_init()
+static inline rom_config_t *active_rom_cfg(void)
+{
+    if (!ACTIVE_FILE || ACTIVE_FILE->id >= CONFIG_ROM_SLOTS) return NULL;
+    return &persistent_config_ram.rom[ACTIVE_FILE->id];
+}
+
+void odroid_settings_init(void)
 {
     memcpy(&persistent_config_ram, &persistent_config_flash, sizeof(persistent_config_t));
 
     if (persistent_config_ram.magic != CONFIG_MAGIC) {
-        printf("Config: Magic mismatch. Expected 0x%08x, got 0x%08lx\n", CONFIG_MAGIC, persistent_config_ram.magic);
         odroid_settings_reset();
-        return;
+    } else if (persistent_config_ram.version == CONFIG_VERSION_10) {
+        /* Smooth v10 -> v11 migration preserving user's global preferences */
+        persistent_config_v10_prefix_t v10;
+        memcpy(&v10, &persistent_config_flash, sizeof(v10));
+        odroid_settings_reset();
+        if (v10.backlight < ODROID_BACKLIGHT_LEVEL_COUNT) persistent_config_ram.backlight = v10.backlight;
+        if (v10.volume <= ODROID_AUDIO_VOLUME_MAX)        persistent_config_ram.volume = v10.volume;
+        if (v10.colors < gui_colors_count)                persistent_config_ram.colors = v10.colors;
+        if (v10.font < gui_font_count)                    persistent_config_ram.font = v10.font;
+        if (v10.turbo_buttons <= 3)                       persistent_config_ram.turbo_buttons = v10.turbo_buttons;
+        if (v10.turbo_interval <= 4)                      persistent_config_ram.turbo_interval = v10.turbo_interval;
+        if (v10.fc_gametime_mode <= 1)                    persistent_config_ram.fc_gametime_mode = v10.fc_gametime_mode;
+        if (v10.cps1_gametime_mode <= 3)                  persistent_config_ram.cps1_gametime_mode = v10.cps1_gametime_mode;
+        if (v10.power_profile <= 2)                       persistent_config_ram.power_profile = v10.power_profile;
+        if (v10.fc_audio_rate <= 1)                       persistent_config_ram.fc_audio_rate = v10.fc_audio_rate;
+        persistent_config_ram.cps1_z80_mute_skip = v10.cps1_z80_mute_skip ? 1u : 0u;
+        if (v10.auto_dim_mode <= 2)                       persistent_config_ram.auto_dim_mode = v10.auto_dim_mode;
+        if (v10.ingame_sleep_mode <= 2)                   persistent_config_ram.ingame_sleep_mode = v10.ingame_sleep_mode;
+    } else if (persistent_config_ram.version != CONFIG_VERSION) {
+        odroid_settings_reset();
+    } else {
+        uint32_t expected_crc = persistent_config_flash.crc32;
+        persistent_config_ram.crc32 = 0;
+        persistent_config_ram.crc32 = crc32_le(0, (unsigned char *)&persistent_config_ram, sizeof(persistent_config_t));
+        if (persistent_config_ram.crc32 != expected_crc) {
+            odroid_settings_reset();
+        }
     }
 
-    if (persistent_config_ram.version != persistent_config_default.version) {
-        printf("Config: New config version, resetting settings.\n");
-        odroid_settings_reset();
-        return;
-    }
-
-    // Calculate crc32 of the whole struct with the crc32 value set to 0
-    persistent_config_ram.crc32 = 0;
-    persistent_config_ram.crc32 = crc32_le(0, (unsigned char *) &persistent_config_ram, sizeof(persistent_config_t));
-
-    if (persistent_config_ram.crc32 != persistent_config_flash.crc32) {
-        printf("Config: CRC32 mismatch. Expected 0x%08lx, got 0x%08lx\n", persistent_config_ram.crc32, persistent_config_flash.crc32);
-        odroid_settings_reset();
-        return;
-    }
-    //set colors;
-    curr_colors = (colors_t *)(&gui_colors[persistent_config_flash.colors]);
-    //set font
-    curr_font = odroid_settings_font_get();
-    //set lang
-    curr_lang = (lang_t *)gui_lang[odroid_settings_lang_get()];
+    curr_colors = (colors_t *)(&gui_colors[odroid_settings_colors_get()]);
+    curr_font   = (uint8_t)odroid_settings_font_get();
+    curr_lang   = (lang_t *)gui_lang[0];
 }
 
-void odroid_settings_commit()
+void odroid_settings_commit(void)
 {
-    // Calculate crc32 of the whole struct with the crc32 value set to 0
     persistent_config_ram.crc32 = 0;
-    persistent_config_ram.crc32 = crc32_le(0, (unsigned char *) &persistent_config_ram, sizeof(persistent_config_t));
-
-    store_save((const uint8_t *) &persistent_config_flash, (const uint8_t *) &persistent_config_ram, sizeof(persistent_config_t));
+    persistent_config_ram.crc32 = crc32_le(0, (unsigned char *)&persistent_config_ram, sizeof(persistent_config_t));
+    store_save((const uint8_t *)&persistent_config_flash,
+               (const uint8_t *)&persistent_config_ram,
+               sizeof(persistent_config_t));
 }
 
-void odroid_settings_reset()
+void odroid_settings_reset(void)
 {
-#if CHEAT_CODES == 1 
-    for (int i = 0; i < ROM_COUNT; i++)
-    {
-        persistent_config_ram.rom[i].active_cheat_codes = 0;
-    };
-#endif
     memcpy(&persistent_config_ram, &persistent_config_default, sizeof(persistent_config_t));
-
-    // odroid_settings_commit();
 }
 
-char* odroid_settings_string_get(const char *key, const char *default_value)
+/* ---------------- Per-ROM configuration helpers ---------------- */
+
+rom_config_t *odroid_settings_rom_get(uint32_t rom_id)
 {
-    return (char *) default_value;
+    if (rom_id >= CONFIG_ROM_SLOTS) return NULL;
+    return &persistent_config_ram.rom[rom_id];
 }
 
-void odroid_settings_string_set(const char *key, const char *value)
+void odroid_settings_rom_ensure_init(uint32_t rom_id, bool is_cps1, uint8_t cps1_default_disp)
 {
+    rom_config_t *rc = odroid_settings_rom_get(rom_id);
+    if (!rc || (rc->flags & ROM_FLAG_CONFIGURED)) return;
+
+    rc->flags |= ROM_FLAG_CONFIGURED;
+    uint8_t tb = persistent_config_ram.turbo_buttons & 3u;
+    uint8_t sp = persistent_config_ram.turbo_interval <= 4u ? persistent_config_ram.turbo_interval : 2u;
+    uint8_t gt = is_cps1 ? (persistent_config_ram.cps1_gametime_mode & 3u)
+                         : (persistent_config_ram.fc_gametime_mode & 1u);
+    rc->turbo_cfg = (uint8_t)(tb | (sp << 2) | (gt << 5));
+    rc->power_override = 0u; /* Global */
+    rc->fc_oc_mode = 0u;
+
+    if (is_cps1) {
+        rc->video_cfg = cps1_default_disp & 3u;
+        if (!persistent_config_ram.cps1_z80_mute_skip) {
+            rc->flags |= ROM_FLAG_AUDIO_ALT;
+        }
+    } else {
+        uint8_t sc = persistent_config_ram.app[APPID_NES].disp_scaling & 3u;
+        uint8_t fl = persistent_config_ram.app[APPID_NES].disp_filter & 3u;
+        rc->video_cfg = (uint8_t)((fl << 6) | (sc << 4) | 0u); /* palette 0 */
+        if (persistent_config_ram.fc_audio_rate) {
+            rc->flags |= ROM_FLAG_AUDIO_ALT;
+        }
+    }
 }
 
-int32_t odroid_settings_int32_get(const char *key, int32_t default_value)
+bool odroid_settings_rom_is_favorite(uint32_t rom_id)
 {
-    return default_value;
+    rom_config_t *rc = odroid_settings_rom_get(rom_id);
+    return rc && ((rc->flags & ROM_FLAG_FAVORITE) != 0u);
 }
 
-void odroid_settings_int32_set(const char *key, int32_t value)
+void odroid_settings_rom_toggle_favorite(uint32_t rom_id)
 {
+    rom_config_t *rc = odroid_settings_rom_get(rom_id);
+    if (!rc) return;
+    rc->flags ^= ROM_FLAG_FAVORITE;
 }
 
-void odroid_settings_cpu_oc_level_set(uint8_t oc)
+void odroid_settings_rom_note_played(uint32_t rom_id)
 {
-    oc = (oc < 0) ? 0 : ((oc > 2) ? 2 : oc);
-    persistent_config_ram.cpu_oc_level = oc;
+    rom_config_t *rc = odroid_settings_rom_get(rom_id);
+    if (!rc) return;
+    persistent_config_ram.last_played_rom_id = (uint16_t)rom_id;
+    persistent_config_ram.recent_counter++;
+    if (persistent_config_ram.recent_counter == 0u) {
+        persistent_config_ram.recent_counter = 1u;
+    }
+    rc->recent_seq = persistent_config_ram.recent_counter;
 }
 
-uint8_t odroid_settings_cpu_oc_level_get(void)
+uint16_t odroid_settings_last_played_rom_id_get(void)
 {
-    return persistent_config_ram.cpu_oc_level;
+    return persistent_config_ram.last_played_rom_id;
 }
 
-int8_t odroid_settings_colors_get()
+uint32_t odroid_settings_rom_save_time_get(uint32_t rom_id)
 {
-    int colors = persistent_config_ram.colors;
-    if (colors < 0)
+    rom_config_t *rc = odroid_settings_rom_get(rom_id);
+    return rc ? rc->save_time_packed : 0u;
+}
+
+void odroid_settings_rom_save_time_set(uint32_t rom_id, uint32_t packed_rtc)
+{
+    rom_config_t *rc = odroid_settings_rom_get(rom_id);
+    if (rc) rc->save_time_packed = packed_rtc;
+}
+
+uint8_t odroid_settings_rom_power_override_get(uint32_t rom_id)
+{
+    rom_config_t *rc = odroid_settings_rom_get(rom_id);
+    if (!rc || rc->power_override > 3u) return 0u;
+    return rc->power_override;
+}
+
+void odroid_settings_rom_power_override_set(uint32_t rom_id, uint8_t ov)
+{
+    rom_config_t *rc = odroid_settings_rom_get(rom_id);
+    if (rc) rc->power_override = (ov > 3u) ? 0u : ov;
+}
+
+uint8_t odroid_settings_effective_power_profile_get(void)
+{
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && rc->power_override >= 1u && rc->power_override <= 3u) {
+        return (uint8_t)(rc->power_override - 1u);
+    }
+    return odroid_settings_power_profile_get();
+}
+
+/* ---------------- Global UI & hardware getters/setters ---------------- */
+
+int8_t odroid_settings_colors_get(void)
+{
+    if (persistent_config_ram.colors >= gui_colors_count)
         persistent_config_ram.colors = 0;
-    else if (colors >= gui_colors_count)
-        persistent_config_ram.colors = gui_colors_count - 1;
-    return persistent_config_ram.colors;
+    return (int8_t)persistent_config_ram.colors;
 }
 
 void odroid_settings_colors_set(int8_t colors)
 {
-    if (colors < 0)
-        colors = 0;
-    else if (colors >= gui_colors_count)
-        colors = gui_colors_count - 1;
-    persistent_config_ram.colors = colors;
+    if (colors < 0) colors = 0;
+    else if (colors >= gui_colors_count) colors = (int8_t)(gui_colors_count - 1);
+    persistent_config_ram.colors = (uint8_t)colors;
 }
 
-
-int8_t odroid_settings_font_get()
+int8_t odroid_settings_font_get(void)
 {
-    int font = persistent_config_ram.font;
-    if (font < 0)
+    if (persistent_config_ram.font >= gui_font_count)
         persistent_config_ram.font = 0;
-    else if (font >= gui_font_count)
-        persistent_config_ram.font = gui_font_count - 1;
-    return persistent_config_ram.font;
+    return (int8_t)persistent_config_ram.font;
 }
 
 void odroid_settings_font_set(int8_t font)
 {
-    if (font < 0)
-        font = 0;
-    else if (font >= gui_font_count)
-        font = gui_font_count - 1;
-    persistent_config_ram.font = font;
+    if (font < 0) font = 0;
+    else if (font >= gui_font_count) font = (int8_t)(gui_font_count - 1);
+    persistent_config_ram.font = (uint8_t)font;
 }
 
-int8_t odroid_settings_turbo_buttons_get()
+/* ---------------- Context-aware (per-ROM in-game / global in menu) ---------------- */
+
+int8_t odroid_settings_turbo_buttons_get(void)
 {
-    int turbo_buttons = persistent_config_ram.turbo_buttons;
-    if (turbo_buttons < 0)
-        persistent_config_ram.turbo_buttons = 0;
-    else if (turbo_buttons >= 3)
-        persistent_config_ram.turbo_buttons = 3;
-    return persistent_config_ram.turbo_buttons;
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+        return (int8_t)(rc->turbo_cfg & 3u);
+    }
+    if (persistent_config_ram.turbo_buttons > 3u) persistent_config_ram.turbo_buttons = 0u;
+    return (int8_t)persistent_config_ram.turbo_buttons;
 }
 
 void odroid_settings_turbo_buttons_set(int8_t turbo_buttons)
 {
-    if (turbo_buttons < 0)
-        turbo_buttons = 0;
-    else if (turbo_buttons >= 3)
-        turbo_buttons = 3;
-    persistent_config_ram.turbo_buttons = turbo_buttons;
+    uint8_t v = (turbo_buttons < 0) ? 0u : (turbo_buttons > 3 ? 3u : (uint8_t)turbo_buttons);
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+        rc->turbo_cfg = (uint8_t)((rc->turbo_cfg & ~3u) | v);
+    } else {
+        persistent_config_ram.turbo_buttons = v;
+    }
 }
 
 uint8_t odroid_settings_turbo_interval_get(void)
 {
-    if (persistent_config_ram.turbo_interval > 4)
-        persistent_config_ram.turbo_interval = 2;
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+        uint8_t sp = (rc->turbo_cfg >> 2) & 7u;
+        return (sp > 4u) ? 2u : sp;
+    }
+    if (persistent_config_ram.turbo_interval > 4u) persistent_config_ram.turbo_interval = 2u;
     return persistent_config_ram.turbo_interval;
 }
 
 void odroid_settings_turbo_interval_set(uint8_t interval)
 {
-    if (interval > 4) interval = 4;
-    persistent_config_ram.turbo_interval = interval;
+    if (interval > 4u) interval = 4u;
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+        rc->turbo_cfg = (uint8_t)((rc->turbo_cfg & ~(7u << 2)) | (interval << 2));
+    } else {
+        persistent_config_ram.turbo_interval = interval;
+    }
 }
 
 uint8_t odroid_settings_fc_gametime_mode_get(void)
 {
-    if (persistent_config_ram.fc_gametime_mode > 1)
-        persistent_config_ram.fc_gametime_mode = 1;
-    return persistent_config_ram.fc_gametime_mode;
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+        return (rc->turbo_cfg >> 5) & 1u;
+    }
+    return persistent_config_ram.fc_gametime_mode ? 1u : 0u;
 }
 
 void odroid_settings_fc_gametime_mode_set(uint8_t mode)
 {
-    persistent_config_ram.fc_gametime_mode = (mode > 1) ? 1 : mode;
+    uint8_t v = mode ? 1u : 0u;
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+        rc->turbo_cfg = (uint8_t)((rc->turbo_cfg & ~(3u << 5)) | (v << 5));
+    } else {
+        persistent_config_ram.fc_gametime_mode = v;
+    }
 }
 
 uint8_t odroid_settings_cps1_gametime_mode_get(void)
 {
-    if (persistent_config_ram.cps1_gametime_mode > 3)
-        persistent_config_ram.cps1_gametime_mode = 0;
-    return persistent_config_ram.cps1_gametime_mode;
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+        return (rc->turbo_cfg >> 5) & 3u;
+    }
+    return persistent_config_ram.cps1_gametime_mode & 3u;
 }
 
 void odroid_settings_cps1_gametime_mode_set(uint8_t mode)
 {
-    persistent_config_ram.cps1_gametime_mode = (mode > 3) ? 3 : mode;
+    uint8_t v = mode > 3u ? 3u : mode;
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+        rc->turbo_cfg = (uint8_t)((rc->turbo_cfg & ~(3u << 5)) | (v << 5));
+    } else {
+        persistent_config_ram.cps1_gametime_mode = v;
+    }
 }
 
 uint8_t odroid_settings_power_profile_get(void)
 {
-    if (persistent_config_ram.power_profile > 2)
-        persistent_config_ram.power_profile = 0;
+    if (persistent_config_ram.power_profile > 2u) persistent_config_ram.power_profile = 0u;
     return persistent_config_ram.power_profile;
 }
 
 void odroid_settings_power_profile_set(uint8_t profile)
 {
-    persistent_config_ram.power_profile = (profile > 2) ? 2 : profile;
+    persistent_config_ram.power_profile = (profile > 2u) ? 2u : profile;
 }
 
 uint8_t odroid_settings_fc_audio_rate_get(void)
 {
-    if (persistent_config_ram.fc_audio_rate > 1)
-        persistent_config_ram.fc_audio_rate = 0;
-    return persistent_config_ram.fc_audio_rate;
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+        return (rc->flags & ROM_FLAG_AUDIO_ALT) ? 1u : 0u;
+    }
+    return persistent_config_ram.fc_audio_rate ? 1u : 0u;
 }
 
 void odroid_settings_fc_audio_rate_set(uint8_t rate)
 {
-    persistent_config_ram.fc_audio_rate = (rate > 1) ? 1 : rate;
+    uint8_t v = rate ? 1u : 0u;
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+        if (v) rc->flags |= ROM_FLAG_AUDIO_ALT;
+        else   rc->flags &= (uint16_t)~ROM_FLAG_AUDIO_ALT;
+    } else {
+        persistent_config_ram.fc_audio_rate = v;
+    }
 }
 
 uint8_t odroid_settings_cps1_z80_mute_skip_get(void)
 {
-    return persistent_config_ram.cps1_z80_mute_skip ? 1 : 0;
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+        /* AUDIO_ALT set means mute-skip OFF; default (0) means mute-skip ON */
+        return (rc->flags & ROM_FLAG_AUDIO_ALT) ? 0u : 1u;
+    }
+    return persistent_config_ram.cps1_z80_mute_skip ? 1u : 0u;
 }
 
 void odroid_settings_cps1_z80_mute_skip_set(uint8_t enable)
 {
-    persistent_config_ram.cps1_z80_mute_skip = enable ? 1 : 0;
+    uint8_t v = enable ? 1u : 0u;
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+        if (v) rc->flags &= (uint16_t)~ROM_FLAG_AUDIO_ALT;
+        else   rc->flags |= ROM_FLAG_AUDIO_ALT;
+    } else {
+        persistent_config_ram.cps1_z80_mute_skip = v;
+    }
 }
 
 uint8_t odroid_settings_auto_dim_get(void)
 {
-    if (persistent_config_ram.auto_dim_mode > 2)
-        persistent_config_ram.auto_dim_mode = 2;
+    if (persistent_config_ram.auto_dim_mode > 2u) persistent_config_ram.auto_dim_mode = 2u;
     return persistent_config_ram.auto_dim_mode;
 }
 
 void odroid_settings_auto_dim_set(uint8_t mode)
 {
-    persistent_config_ram.auto_dim_mode = (mode > 2) ? 2 : mode;
+    persistent_config_ram.auto_dim_mode = (mode > 2u) ? 2u : mode;
 }
 
 uint8_t odroid_settings_ingame_sleep_get(void)
 {
-    if (persistent_config_ram.ingame_sleep_mode > 2)
-        persistent_config_ram.ingame_sleep_mode = 1;
+    if (persistent_config_ram.ingame_sleep_mode > 2u) persistent_config_ram.ingame_sleep_mode = 1u;
     return persistent_config_ram.ingame_sleep_mode;
 }
 
 void odroid_settings_ingame_sleep_set(uint8_t mode)
 {
-    persistent_config_ram.ingame_sleep_mode = (mode > 2) ? 2 : mode;
+    persistent_config_ram.ingame_sleep_mode = (mode > 2u) ? 2u : mode;
 }
 
+int32_t odroid_settings_FontSize_get(void) { return persistent_config_ram.font_size; }
+void odroid_settings_FontSize_set(int32_t value) { persistent_config_ram.font_size = (uint8_t)value; }
 
-int8_t odroid_settings_get_next_lang(uint8_t cur)
+int32_t odroid_settings_Volume_get(void) { return persistent_config_ram.volume; }
+void odroid_settings_Volume_set(int32_t value) { persistent_config_ram.volume = (uint8_t)value; }
+
+int32_t odroid_settings_Backlight_get(void) { return persistent_config_ram.backlight; }
+void odroid_settings_Backlight_set(int32_t value) { persistent_config_ram.backlight = (uint8_t)value; }
+
+void *odroid_settings_StartupFile_get(void) { return persistent_config_ram.startup_file; }
+void odroid_settings_StartupFile_set(void *value) { persistent_config_ram.startup_file = value; }
+
+uint16_t odroid_settings_MainMenuTimeoutS_get(void)
 {
-    lang_t* next_lang = NULL;
-    int ret = cur;
-    while (!next_lang)
-    {
-        ret ++;
-        if (ret >= gui_lang_count)
-            ret = 0;
-        next_lang = (lang_t *)gui_lang[ret];
+    return ((MIN(persistent_config_ram.main_menu_timeout_s, 3600u) + 59u) / 60u) * 60u;
+}
+void odroid_settings_MainMenuTimeoutS_set(uint16_t value) { persistent_config_ram.main_menu_timeout_s = value; }
+
+uint16_t odroid_settings_MainMenuSelectedTab_get(void) { return persistent_config_ram.main_menu_selected_tab; }
+void odroid_settings_MainMenuSelectedTab_set(uint16_t value) { persistent_config_ram.main_menu_selected_tab = value; }
+
+uint16_t odroid_settings_MainMenuCursor_get(void) { return persistent_config_ram.main_menu_cursor; }
+void odroid_settings_MainMenuCursor_set(uint16_t value) { persistent_config_ram.main_menu_cursor = value; }
+
+int32_t odroid_settings_DisplayScaling_get(void)
+{
+    if (odroid_system_get_app()->id == APPID_NES) {
+        rom_config_t *rc = active_rom_cfg();
+        if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+            return (int32_t)((rc->video_cfg >> 4) & 3u);
+        }
     }
-    return ret;
-}
-
-int8_t odroid_settings_get_prior_lang(uint8_t cur)
-{
-    lang_t* prior_lang = NULL;
-    int ret = cur;
-    while (!prior_lang)
-    {
-        ret --;
-        if (ret < 0)
-            ret = gui_lang_count - 1;
-        prior_lang = (lang_t *)gui_lang[ret];
-    }
-    return ret;
-}
-
-int8_t odroid_settings_lang_get()
-{
-    int lang = persistent_config_ram.lang;
-    return odroid_settings_get_prior_lang(lang + 1);
-}
-
-
-void odroid_settings_lang_set(int8_t lang)
-{
-    if (lang < 0)
-        lang = 0;
-    else if (lang >= gui_lang_count)
-        lang = gui_lang_count - 1;
-    persistent_config_ram.lang = lang;
-}
-
-#if COVERFLOW != 0
-int8_t odroid_settings_theme_get()
-{
-    int theme = persistent_config_ram.theme;
-    if (theme < 0)
-        persistent_config_ram.theme = 0;
-    else if (theme > 4)
-        persistent_config_ram.theme = 4;
-    return persistent_config_ram.theme;
-}
-void odroid_settings_theme_set(int8_t theme)
-{
-    if (theme < 0)
-        theme = 0;
-    else if (theme > 4)
-        theme = 4;
-    persistent_config_ram.theme = theme;
-}
-#endif
-
-int32_t odroid_settings_app_int32_get(const char *key, int32_t default_value)
-{
-    return default_value;
-}
-
-void odroid_settings_app_int32_set(const char *key, int32_t value)
-{
-    char app_key[16];
-    sprintf(app_key, "%.12s.%ld", key, odroid_system_get_app()->id);
-    odroid_settings_int32_set(app_key, value);
-}
-
-
-int32_t odroid_settings_FontSize_get()
-{
-    return persistent_config_ram.font_size;
-}
-void odroid_settings_FontSize_set(int32_t value)
-{
-    persistent_config_ram.font_size = value;
-}
-
-
-char* odroid_settings_RomFilePath_get()
-{
-  return odroid_settings_string_get(Key_RomFilePath, NULL);
-}
-void odroid_settings_RomFilePath_set(const char* value)
-{
-  odroid_settings_string_set(Key_RomFilePath, value);
-}
-
-
-int32_t odroid_settings_Volume_get()
-{
-    return persistent_config_ram.volume;
-}
-void odroid_settings_Volume_set(int32_t value)
-{
-    persistent_config_ram.volume = value;
-}
-
-
-int32_t odroid_settings_AudioSink_get()
-{
-  return odroid_settings_int32_get(Key_AudioSink, ODROID_AUDIO_SINK_SPEAKER);
-}
-void odroid_settings_AudioSink_set(int32_t value)
-{
-  odroid_settings_int32_set(Key_AudioSink, value);
-}
-
-
-
-int32_t odroid_settings_Backlight_get()
-{
-    return persistent_config_ram.backlight;
-}
-void odroid_settings_Backlight_set(int32_t value)
-{
-    persistent_config_ram.backlight = value;
-}
-
-
-ODROID_START_ACTION odroid_settings_StartAction_get()
-{
-    return persistent_config_ram.start_action;
-}
-void odroid_settings_StartAction_set(ODROID_START_ACTION value)
-{
-    persistent_config_ram.start_action = value;
-}
-
-
-int32_t odroid_settings_StartupApp_get()
-{
-    return persistent_config_ram.startup_app;
-}
-void odroid_settings_StartupApp_set(int32_t value)
-{
-    persistent_config_ram.startup_app = value;
-}
-
-
-void* odroid_settings_StartupFile_get()
-{
-    return persistent_config_ram.startup_file;
-}
-void odroid_settings_StartupFile_set(void *value)
-{
-    persistent_config_ram.startup_file = value;
-}
-
-uint16_t odroid_settings_MainMenuTimeoutS_get()
-{
-    return ((MIN(persistent_config_ram.main_menu_timeout_s, 3600) + 59) / 60) * 60; // > 0 : Round to whole minutes max one hour
-}
-void odroid_settings_MainMenuTimeoutS_set(uint16_t value)
-{
-    persistent_config_ram.main_menu_timeout_s = value;
-}
-
-uint16_t odroid_settings_MainMenuSelectedTab_get()
-{
-    return persistent_config_ram.main_menu_selected_tab;
-}
-void odroid_settings_MainMenuSelectedTab_set(uint16_t value)
-{
-    persistent_config_ram.main_menu_selected_tab = value;
-}
-
-uint16_t odroid_settings_MainMenuCursor_get()
-{
-    return persistent_config_ram.main_menu_cursor;
-}
-void odroid_settings_MainMenuCursor_set(uint16_t value)
-{
-    persistent_config_ram.main_menu_cursor = value;
-}
-
-
-int32_t odroid_settings_Palette_get()
-{
-    return persistent_config_ram.app[odroid_system_get_app()->id].palette;
-}
-void odroid_settings_Palette_set(int32_t value)
-{
-    persistent_config_ram.app[odroid_system_get_app()->id].palette = value;
-}
-
-
-int32_t odroid_settings_SpriteLimit_get()
-{
-    return persistent_config_ram.app[odroid_system_get_app()->id].sprite_limit;
-}
-void odroid_settings_SpriteLimit_set(int32_t value)
-{
-    persistent_config_ram.app[odroid_system_get_app()->id].sprite_limit = value;
-}
-
-
-ODROID_REGION odroid_settings_Region_get()
-{
-    return persistent_config_ram.app[odroid_system_get_app()->id].region;
-}
-void odroid_settings_Region_set(ODROID_REGION value)
-{
-    persistent_config_ram.app[odroid_system_get_app()->id].region = value;
-}
-
-
-int32_t odroid_settings_DisplayScaling_get()
-{
     return persistent_config_ram.app[odroid_system_get_app()->id].disp_scaling;
 }
+
 void odroid_settings_DisplayScaling_set(int32_t value)
 {
-    persistent_config_ram.app[odroid_system_get_app()->id].disp_scaling = value;
+    uint8_t v = (uint8_t)value & 3u;
+    if (odroid_system_get_app()->id == APPID_NES) {
+        rom_config_t *rc = active_rom_cfg();
+        if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+            rc->video_cfg = (uint8_t)((rc->video_cfg & ~(3u << 4)) | (v << 4));
+            return;
+        }
+    }
+    persistent_config_ram.app[odroid_system_get_app()->id].disp_scaling = v;
 }
 
-
-int32_t odroid_settings_DisplayFilter_get()
+int32_t odroid_settings_DisplayFilter_get(void)
 {
+    if (odroid_system_get_app()->id == APPID_NES) {
+        rom_config_t *rc = active_rom_cfg();
+        if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+            uint8_t fl = (rc->video_cfg >> 6) & 3u;
+            return (fl >= ODROID_DISPLAY_FILTER_COUNT) ? ODROID_DISPLAY_FILTER_SHARP : (int32_t)fl;
+        }
+    }
     return persistent_config_ram.app[odroid_system_get_app()->id].disp_filter;
 }
+
 void odroid_settings_DisplayFilter_set(int32_t value)
 {
-    persistent_config_ram.app[odroid_system_get_app()->id].disp_filter = value;
+    uint8_t v = (uint8_t)value & 3u;
+    if (odroid_system_get_app()->id == APPID_NES) {
+        rom_config_t *rc = active_rom_cfg();
+        if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+            rc->video_cfg = (uint8_t)((rc->video_cfg & ~(3u << 6)) | (v << 6));
+            return;
+        }
+    }
+    persistent_config_ram.app[odroid_system_get_app()->id].disp_filter = v;
 }
 
-
-int32_t odroid_settings_DisplayRotation_get()
-{
-  return odroid_settings_app_int32_get(Key_DispRotation, ODROID_DISPLAY_ROTATION_AUTO);
-}
-void odroid_settings_DisplayRotation_set(int32_t value)
-{
-  odroid_settings_app_int32_set(Key_DispRotation, value);
-}
-
-
-int32_t odroid_settings_DisplayOverscan_get()
-{
-    return persistent_config_ram.app[odroid_system_get_app()->id].disp_overscan;
-}
-void odroid_settings_DisplayOverscan_set(int32_t value)
-{
-    persistent_config_ram.app[odroid_system_get_app()->id].disp_overscan = value;
-}
-
-
-#if CHEAT_CODES == 1 
+#if CHEAT_CODES == 1
 bool odroid_settings_ActiveGameGenieCodes_is_enabled(uint32_t rom_id, int code_index)
 {
-    if (rom_id < 0 || rom_id >= ROM_COUNT || code_index < 0 || code_index > MAX_CHEAT_CODES) {
+    if (rom_id >= CONFIG_ROM_SLOTS || code_index < 0 || code_index >= MAX_CHEAT_CODES) {
         return false;
     }
-
-    uint32_t active_cheat_codes = persistent_config_ram.rom[rom_id].active_cheat_codes;
-    return ((active_cheat_codes >> code_index) & 0x1) == 1;
+    return ((persistent_config_ram.rom[rom_id].active_cheats >> code_index) & 1u) != 0u;
 }
 
 bool odroid_settings_ActiveGameGenieCodes_set(uint32_t rom_id, int code_index, bool enable)
 {
-    if (rom_id < 0 || rom_id >= ROM_COUNT || code_index < 0 || code_index > MAX_CHEAT_CODES) {
+    if (rom_id >= CONFIG_ROM_SLOTS || code_index < 0 || code_index >= MAX_CHEAT_CODES) {
         return false;
     }
-
     if (enable) {
-        persistent_config_ram.rom[rom_id].active_cheat_codes |= (1<<code_index);
-    } else  {
-        persistent_config_ram.rom[rom_id].active_cheat_codes &= ~(1<<code_index);
+        persistent_config_ram.rom[rom_id].active_cheats |= (1u << code_index);
+    } else {
+        persistent_config_ram.rom[rom_id].active_cheats &= ~(1u << code_index);
     }
-
     return true;
 }
 #endif
 
-bool odroid_settings_DebugMenuDebugClockAlwaysOn_get()
-{
-    return persistent_config_ram.debug_clock_always_on;
-}
-void odroid_settings_DebugMenuDebugClockAlwaysOn_set(bool value)
-{
-    persistent_config_ram.debug_clock_always_on = value;
-}
+bool odroid_settings_DebugMenuDebugClockAlwaysOn_get(void) { return persistent_config_ram.debug_clock_always_on; }
+void odroid_settings_DebugMenuDebugClockAlwaysOn_set(bool value) { persistent_config_ram.debug_clock_always_on = value; }
 
-
-bool odroid_settings_DebugMenuMultisyncDebug_get()
-{
-    return persistent_config_ram.multisync_debug;
-}
-void odroid_settings_DebugMenuMultisyncDebug_set(bool value)
-{
-    persistent_config_ram.multisync_debug = value;
-}
-
+bool odroid_settings_DebugMenuMultisyncDebug_get(void) { return persistent_config_ram.multisync_debug; }
+void odroid_settings_DebugMenuMultisyncDebug_set(bool value) { persistent_config_ram.multisync_debug = value; }

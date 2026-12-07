@@ -5,6 +5,7 @@
 
 #include "gw_linker.h"
 #include "gw_malloc.h"
+#include "emu_interface.h"
 #include "rg_emulators.h"
 #include "rg_i18n.h"
 #include "bitmaps.h"
@@ -16,24 +17,184 @@
 #include "main_cps1.h"
 #include "rg_rtc.h"
 
-#if !defined(COVERFLOW)
-#define COVERFLOW 0
-#endif /* COVERFLOW */
-// FC + CPS1 only
 #define MAX_EMULATORS 2
 static retro_emulator_t emulators[MAX_EMULATORS];
 static int emulators_count = 0;
+static tab_t *favorites_tab = NULL;
 
 const unsigned int intflash_magic_sign = 0xABAB;
 const unsigned int extflash_magic_sign __attribute__((section(".extflash_emu_data"))) = intflash_magic_sign;
 
 static retro_emulator_file_t *CHOSEN_FILE = NULL;
 
-retro_emulator_t *file_to_emu(retro_emulator_file_t *file) {
-    for (int i = 0; i < MAX_EMULATORS; i++)
+#ifdef ENABLE_EMULATOR_NES
+static void nes_driver_start(bool load_state, bool start_paused, uint8_t save_slot)
+{
+    if ((size_t)&_OVERLAY_NES_FCEU_ITCM_SIZE > 0) {
+        memcpy(__itcram_end__, &_OVERLAY_NES_FCEU_ITCM_LOAD_START, (size_t)&_OVERLAY_NES_FCEU_ITCM_SIZE);
+    }
+    memcpy(&__RAM_EMU_START__, &_OVERLAY_NES_FCEU_LOAD_START, (size_t)&_OVERLAY_NES_FCEU_SIZE);
+    memset(&_OVERLAY_NES_FCEU_BSS_START, 0x0, (size_t)&_OVERLAY_NES_FCEU_BSS_SIZE);
+    SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_NES_FCEU_SIZE);
+    SCB_InvalidateICache();
+    __DSB();
+    __ISB();
+    app_main_nes_fceu(load_state, start_paused, save_slot);
+}
+
+static bool nes_has_valid_save(const uint8_t *save_addr, uint32_t save_size)
+{
+    if (!save_addr || save_size < 16u) return false;
+    return save_addr[0] == 'F' && save_addr[1] == 'C' && save_addr[2] == 'S';
+}
+#endif
+
+#ifdef ENABLE_EMULATOR_CPS1
+static void cps1_driver_start(bool load_state, bool start_paused, uint8_t save_slot)
+{
+    if ((size_t)&_OVERLAY_CPS1_ITCM_SIZE > 0) {
+        memcpy(__itcram_end__, &_OVERLAY_CPS1_ITCM_LOAD_START, (size_t)&_OVERLAY_CPS1_ITCM_SIZE);
+    }
+    memcpy(&__RAM_EMU_START__, &_OVERLAY_CPS1_LOAD_START, (size_t)&_OVERLAY_CPS1_SIZE);
+    memset(&_OVERLAY_CPS1_BSS_START, 0x0, (size_t)&_OVERLAY_CPS1_BSS_SIZE);
+    SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_CPS1_SIZE);
+    SCB_InvalidateICache();
+    __DSB();
+    __ISB();
+    app_main_cps1(load_state, start_paused, save_slot);
+}
+
+static bool cps1_has_valid_save(const uint8_t *save_addr, uint32_t save_size)
+{
+    if (!save_addr || save_size < 64u) return false;
+    return save_addr[0] == 'C' && save_addr[1] == 'P' &&
+           save_addr[2] == 'S' && save_addr[3] == 'S';
+}
+#endif
+
+static const emu_driver_t emu_drivers[] = {
+#ifdef ENABLE_EMULATOR_NES
+    {
+        .id             = EMU_ID_NES,
+        .short_name     = "FC",
+        .system_name    = "Nintendo Entertainment System",
+        .start          = nes_driver_start,
+        .apply_cheats   = update_cheats_nes_fceu,
+        .has_valid_save = nes_has_valid_save,
+    },
+#endif
+#ifdef ENABLE_EMULATOR_CPS1
+    {
+        .id             = EMU_ID_CPS1,
+        .short_name     = "CPS1",
+        .system_name    = "Capcom CPS-1",
+        .start          = cps1_driver_start,
+        .apply_cheats   = update_cheats_cps1,
+        .has_valid_save = cps1_has_valid_save,
+    },
+#endif
+};
+
+const emu_driver_t *emu_driver_for_file(const retro_emulator_file_t *file)
+{
+    if (!file || !file->system || !file->system->system_name) return NULL;
+    for (size_t i = 0; i < sizeof(emu_drivers) / sizeof(emu_drivers[0]); i++) {
+        if (strcmp(file->system->system_name, emu_drivers[i].system_name) == 0) {
+            return &emu_drivers[i];
+        }
+    }
+    return NULL;
+}
+
+emu_id_t emu_id_for_file(const retro_emulator_file_t *file)
+{
+    const emu_driver_t *drv = emu_driver_for_file(file);
+    return drv ? drv->id : EMU_ID_UNKNOWN;
+}
+
+bool emu_file_has_save(const retro_emulator_file_t *file)
+{
+    if (!file || !file->save_address || file->save_size == 0u) return false;
+    const emu_driver_t *drv = emu_driver_for_file(file);
+    return (drv && drv->has_valid_save) ? drv->has_valid_save(file->save_address, file->save_size) : false;
+}
+
+void emu_apply_live_cheats(const retro_emulator_file_t *file)
+{
+    const emu_driver_t *drv = emu_driver_for_file(file);
+    if (drv && drv->apply_cheats) {
+        drv->apply_cheats();
+    }
+}
+
+retro_emulator_t *file_to_emu(retro_emulator_file_t *file)
+{
+    if (!file) return NULL;
+    for (int i = 0; i < emulators_count; i++)
         if (emulators[i].system == file->system)
             return &emulators[i];
     return NULL;
+}
+
+retro_emulator_file_t *emulator_find_by_id(uint16_t rom_id)
+{
+    if (rom_id == 0xFFFFu) return NULL;
+    for (int i = 0; i < emulators_count; i++) {
+        for (int j = 0; j < emulators[i].roms.count; j++) {
+            if (emulators[i].roms.files[j].id == rom_id) {
+                return (retro_emulator_file_t *)&emulators[i].roms.files[j];
+            }
+        }
+    }
+    return NULL;
+}
+
+void emulator_refresh_favorites(void)
+{
+    if (!favorites_tab) return;
+    int fav_cnt = 0;
+    for (int i = 0; i < emulators_count; i++) {
+        for (int j = 0; j < emulators[i].roms.count; j++) {
+            if (odroid_settings_rom_is_favorite(emulators[i].roms.files[j].id)) {
+                fav_cnt++;
+            }
+        }
+    }
+
+    gui_resize_list(favorites_tab, fav_cnt);
+    if (fav_cnt > 0) {
+        int idx = 0;
+        for (int i = 0; i < emulators_count; i++) {
+            for (int j = 0; j < emulators[i].roms.count; j++) {
+                if (odroid_settings_rom_is_favorite(emulators[i].roms.files[j].id)) {
+                    favorites_tab->listbox.items[idx].text = emulators[i].roms.files[j].name;
+                    favorites_tab->listbox.items[idx].arg  = (void *)&emulators[i].roms.files[j];
+                    idx++;
+                }
+            }
+        }
+        gui_sort_list(favorites_tab, 0);
+        favorites_tab->is_empty = false;
+    } else {
+        favorites_tab->is_empty = true;
+    }
+}
+
+static void favorites_event_handler(gui_event_t event, tab_t *tab)
+{
+    if (event == TAB_INIT) {
+        emulator_refresh_favorites();
+        return;
+    }
+    listbox_item_t *item = gui_get_selected_item(tab);
+    retro_emulator_file_t *file = (retro_emulator_file_t *)(item ? item->arg : NULL);
+    if (!file) return;
+
+    if (event == KEY_PRESS_A) {
+        emulator_show_file_menu(file);
+    } else if (event == KEY_PRESS_B) {
+        emulator_show_file_options(file);
+    }
 }
 
 static void event_handler(gui_event_t event, tab_t *tab)
@@ -42,482 +203,273 @@ static void event_handler(gui_event_t event, tab_t *tab)
     listbox_item_t *item = gui_get_selected_item(tab);
     retro_emulator_file_t *file = (retro_emulator_file_t *)(item ? item->arg : NULL);
 
-    if (event == TAB_INIT)
-    {
+    if (event == TAB_INIT) {
         emulator_init(emu);
 
-        if (emu->roms.count > 0)
-        {
-            sprintf(tab->status, "%s", emu->system_name);
+        if (emu->roms.count > 0) {
+            snprintf(tab->status, sizeof(tab->status), "%s", emu->system_name);
             gui_resize_list(tab, emu->roms.count);
-
-            for (int i = 0; i < emu->roms.count; i++)
-            {
+            for (int i = 0; i < emu->roms.count; i++) {
                 tab->listbox.items[i].text = emu->roms.files[i].name;
-                tab->listbox.items[i].arg = (void *)&emu->roms.files[i];
+                tab->listbox.items[i].arg  = (void *)&emu->roms.files[i];
             }
-
             gui_sort_list(tab, 0);
             tab->is_empty = false;
-        }
-        else
-        {
-            sprintf(tab->status, " No games");
-            gui_resize_list(tab, 8);
-            //size_t len = 0;
-            //tab->listbox.items[0].text = asnprintf(NULL, &len, "Place roms in folder: /roms/%s", emu->dirname);
-            //len = 0;
-            //tab->listbox.items[2].text = asnprintf(NULL, &len, "With file extension: .%s", emu->ext);
-            //tab->listbox.items[4].text = "Use SELECT and START to navigate.";
-            tab->listbox.cursor = 3;
+        } else {
+            snprintf(tab->status, sizeof(tab->status), "No games");
+            gui_resize_list(tab, 0);
             tab->is_empty = true;
         }
-    }
-
-    /* The rest of the events require a file to be selected */
-    if (file == NULL)
         return;
+    }
 
-    if (event == KEY_PRESS_A)
-    {
+    if (!file) return;
+
+    if (event == KEY_PRESS_A) {
         emulator_show_file_menu(file);
-    }
-    else if (event == KEY_PRESS_B)
-    {
-        emulator_show_file_info(file);
-    }
-    else if (event == TAB_IDLE)
-    {
-    }
-    else if (event == TAB_REDRAW)
-    {
+    } else if (event == KEY_PRESS_B) {
+        emulator_show_file_options(file);
     }
 }
 
-static void add_emulator(const char *system, const char *dirname, const char* ext, const char *part,
-                          uint16_t crc_offset, const void *logo, const void *header)
+static void add_emulator(const char *system, const char *tab_label, const char *ext,
+                         uint16_t crc_offset, const void *logo, const void *header)
 {
-    assert(emulators_count <= MAX_EMULATORS);
+    assert(emulators_count < MAX_EMULATORS);
     retro_emulator_t *p = &emulators[emulators_count++];
-    strcpy(p->system_name, system);
-    //strcpy(p->dirname, dirname);
-    strcpy(p->ext, ext);
-    p->partition = 0;
-    p->roms.count = 0;
-    p->roms.files = NULL;
+    snprintf(p->system_name, sizeof(p->system_name), "%s", system);
+    snprintf(p->ext, sizeof(p->ext), "%s", ext);
+    p->partition   = 0;
+    p->roms.count  = 0;
+    p->roms.files  = NULL;
     p->initialized = false;
-    p->crc_offset = crc_offset;
+    p->crc_offset  = crc_offset;
 
-    gui_add_tab(dirname, logo, header, p, event_handler);
-
+    gui_add_tab(tab_label, logo, header, p, event_handler);
     emulator_init(p);
 }
 
 void emulator_init(retro_emulator_t *emu)
 {
-    if (emu->initialized)
-        return;
-
+    if (emu->initialized) return;
     emu->initialized = true;
-
-    printf("Retro-Go: Initializing emulator '%s'\n", emu->system_name);
-
 
     const rom_system_t *system = rom_manager_system(&rom_mgr, emu->system_name);
     if (system) {
-        emu->system = system;
+        emu->system     = system;
         emu->roms.files = system->roms;
         emu->roms.count = system->roms_count;
-#if COVERFLOW != 0        
-        emu->cover_height = system->cover_height;
-        emu->cover_width = system->cover_width;
-#endif
     } else {
-        while(1) {
+        while (1) {
             lcd_backlight_on();
             HAL_Delay(100);
             lcd_backlight_off();
             HAL_Delay(100);
         }
     }
-
-    // retro_emulator_file_t *file = &emu->roms.files[emu->roms.count++];
-    // strcpy(file->folder, "/");
-    // strcpy(file->name, "test");
-    // strcpy(file->ext, "gb");
-    // file->emulator = (void*)emu;
-    // file->crc_offset = emu->crc_offset;
-    // file->checksum = 0;
-
-
-    // char path[128];
-    // char *files = NULL;
-    // size_t count = 0;
-
-    // sprintf(path, ODROID_BASE_PATH_CRC_CACHE "/%s", emu->dirname);
-    // odroid_sdcard_mkdir(path);
-
-    // sprintf(path, ODROID_BASE_PATH_SAVES "/%s", emu->dirname);
-    // odroid_sdcard_mkdir(path);
-
-    // sprintf(path, ODROID_BASE_PATH_ROMS "/%s", emu->dirname);
-    // odroid_sdcard_mkdir(path);
-
-    // if (odroid_sdcard_list(path, &files, &count) == 0 && count > 0)
-    // {
-    //     emu->roms.files = rg_alloc(count * sizeof(retro_emulator_file_t), MEM_ANY);
-    //     emu->roms.count = 0;
-
-    //     char *ptr = files;
-    //     for (int i = 0; i < count; ++i)
-    //     {
-    //         const char *name = ptr;
-    //         const char *ext = odroid_sdcard_get_extension(ptr);
-    //         size_t name_len = strlen(name);
-
-    //         // Advance pointer to next entry
-    //         ptr += name_len + 1;
-
-    //         if (!ext || strcasecmp(emu->ext, ext) != 0) //  && strcasecmp("zip", ext) != 0
-    //             continue;
-
-    //         retro_emulator_file_t *file = &emu->roms.files[emu->roms.count++];
-    //         strcpy(file->folder, path);
-    //         strcpy(file->name, name);
-    //         strcpy(file->ext, ext);
-    //         file->name[name_len-strlen(ext)-1] = 0;
-    //         file->emulator = (void*)emu;
-    //         file->crc_offset = emu->crc_offset;
-    //         file->checksum = 0;
-    //     }
-    // }
-    // free(files);
-}
-
-const uint32_t *emu_get_file_address(retro_emulator_file_t *file)
-{
-    // static char buffer[192];
-    // if (file == NULL) return NULL;
-    // sprintf(buffer, "%s/%s.%s", file->folder, file->name, file->ext);
-    // return (const char*)&buffer;
-    return (uint32_t *) file->address;
-}
-
-/*bool emulator_build_file_object(const char *path, retro_emulator_file_t *file)
-{
-    const char *name = odroid_sdcard_get_filename(path);
-    const char *ext = odroid_sdcard_get_extension(path);
-
-    if (ext == NULL || name == NULL)
-        return false;
-
-    memset(file, 0, sizeof(retro_emulator_file_t));
-    strncpy(file->folder, path, strlen(path)-strlen(name)-1);
-    strncpy(file->name, name, strlen(name)-strlen(ext)-1);
-    strcpy(file->ext, ext);
-
-    const char *dirname = odroid_sdcard_get_filename(file->folder);
-
-    for (int i = 0; i < emulators_count; ++i)
-    {
-        if (strcmp(emulators[i].dirname, dirname) == 0)
-        {
-            file->crc_offset = emulators[i].crc_offset;
-            file->emulator = &emulators[i];
-            return true;
-        }
-    }
-
-    return false;
-}*/
-
-void emulator_crc32_file(retro_emulator_file_t *file)
-{
-    // if (file == NULL || file->checksum > 0)
-    //     return;
-
-    // const int chunk_size = 32768;
-    // const char *file_path = emu_get_file_path(file);
-    // char *cache_path = odroid_system_get_path(ODROID_PATH_CRC_CACHE, file_path);
-    // FILE *fp, *fp2;
-
-    // file->missing_cover = 0;
-
-    // if ((fp = fopen(cache_path, "rb")) != NULL)
-    // {
-    //     fread(&file->checksum, 4, 1, fp);
-    //     fclose(fp);
-    // }
-    // else if ((fp = fopen(file_path, "rb")) != NULL)
-    // {
-    //     void *buffer = malloc(chunk_size);
-    //     uint32_t crc_tmp = 0;
-    //     uint32_t count = 0;
-
-    //     gui_draw_notice("        CRC32", C_GREEN);
-
-    //     fseek(fp, file->crc_offset, SEEK_SET);
-    //     while (true)
-    //     {
-    //         odroid_input_read_gamepad(&gui.joystick);
-    //         if (gui.joystick.bitmask > 0) break;
-
-    //         count = fread(buffer, 1, chunk_size, fp);
-    //         if (count == 0) break;
-
-    //         crc_tmp = crc32_le(crc_tmp, buffer, count);
-    //         if (count < chunk_size) break;
-    //     }
-
-    //     free(buffer);
-
-    //     if (feof(fp))
-    //     {
-    //         file->checksum = crc_tmp;
-    //         if ((fp2 = fopen(cache_path, "wb")) != NULL)
-    //         {
-    //             fwrite(&file->checksum, 4, 1, fp2);
-    //             fclose(fp2);
-    //         }
-    //     }
-    //     fclose(fp);
-    // }
-    // else
-    // {
-    //     file->checksum = 1;
-    // }
-
-    // free(cache_path);
-
-    // gui_draw_notice(" ", C_RED);
 }
 
 void emulator_show_file_info(retro_emulator_file_t *file)
 {
-    char filename_value[128];
-    char type_value[32];
-    char size_value[32];
-#if COVERFLOW != 0
-    char img_size[32];
-#endif
-    //char crc_value[32];
-    //crc_value[0] = '\x00';
+    char filename_value[64];
+    char sys_value[24];
+    char size_value[24];
+    char save_value[28];
+
+    const emu_driver_t *drv = emu_driver_for_file(file);
+    snprintf(filename_value, sizeof(filename_value), "%.63s", file->name);
+    snprintf(sys_value, sizeof(sys_value), "%s (.%s)", drv ? drv->short_name : "?", file->ext);
+    snprintf(size_value, sizeof(size_value), "%lu KB", (unsigned long)(file->size / 1024u));
+    if (emu_file_has_save(file)) {
+        rg_rtc_format_packed(odroid_settings_rom_save_time_get(file->id), save_value, sizeof(save_value));
+    } else {
+        snprintf(save_value, sizeof(save_value), "None");
+    }
 
     odroid_dialog_choice_t choices[] = {
-        {-1, curr_lang->s_File, filename_value, 0, NULL},
-        {-1, curr_lang->s_Type, type_value, 0, NULL},
-        {-1, curr_lang->s_Size, size_value, 0, NULL},
-		#if COVERFLOW != 0
-        {-1, curr_lang->s_ImgSize, img_size, 0, NULL},
-		#endif
+        {-1, "Name",   filename_value, 0, NULL},
+        {-1, "System", sys_value,      0, NULL},
+        {-1, "Size",   size_value,     0, NULL},
+        {-1, "Save",   save_value,     0, NULL},
         ODROID_DIALOG_CHOICE_SEPARATOR,
-        {1, curr_lang->s_Close, "", 1, NULL},
+        {1,  "Close",  "",             1, NULL},
         ODROID_DIALOG_CHOICE_LAST
     };
 
-    sprintf(choices[0].value, "%.127s", file->name);
-    sprintf(choices[1].value, "%s", file->ext);
-    sprintf(choices[2].value, "%d KB", (int)(file->size / 1024));
-    #if COVERFLOW != 0
-    sprintf(choices[3].value, "%d KB", file->img_size / 1024);
-	#endif
-
-    odroid_overlay_dialog(curr_lang->s_GameProp, choices, -1, &gui_redraw_callback);
+    odroid_overlay_dialog("Game Info", choices, -1, &gui_redraw_callback);
 }
 
 #if CHEAT_CODES == 1
 static bool cheat_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
 {
+    (void)repeat;
     bool is_on = odroid_settings_ActiveGameGenieCodes_is_enabled(CHOSEN_FILE->id, option->id);
-    if (event == ODROID_DIALOG_PREV || event == ODROID_DIALOG_NEXT) 
-    {
-        is_on = is_on ? false : true;
+    if (event == ODROID_DIALOG_PREV || event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_ENTER) {
+        is_on = !is_on;
         odroid_settings_ActiveGameGenieCodes_set(CHOSEN_FILE->id, option->id, is_on);
     }
-    strcpy(option->value, is_on ? curr_lang->s_Cheat_Codes_ON : curr_lang->s_Cheat_Codes_OFF);
-    return event == ODROID_DIALOG_ENTER;
-}
-
-static bool show_cheat_dialog()
-{
-    static odroid_dialog_choice_t last = ODROID_DIALOG_CHOICE_LAST;
-
-    // +1 for the terminator sentinel
-    odroid_dialog_choice_t *choices = rg_alloc((CHOSEN_FILE->cheat_count + 1) * sizeof(odroid_dialog_choice_t), MEM_ANY);
-    char svalues[MAX_CHEAT_CODES][10];
-    for(int i=0; i<CHOSEN_FILE->cheat_count; i++) 
-    {
-        const char *label = CHOSEN_FILE->cheat_descs[i];
-        if (label == NULL) {
-            label = CHOSEN_FILE->cheat_codes[i];
-        }
-        choices[i].id = i;
-        choices[i].label = label;
-        choices[i].value = svalues[i];
-        choices[i].enabled = 1;
-        choices[i].update_cb = cheat_update_cb;
-    }
-    choices[CHOSEN_FILE->cheat_count] = last;
-    odroid_overlay_dialog(curr_lang->s_Cheat_Codes_Title, choices, 0, NULL);
-
-    rg_free(choices);
-    odroid_settings_commit();
+    strcpy(option->value, is_on ? "[ON]" : "off");
     return false;
 }
+
+static void show_cheat_dialog(void)
+{
+    static const odroid_dialog_choice_t last = ODROID_DIALOG_CHOICE_LAST;
+    int count = CHOSEN_FILE->cheat_count;
+    if (count > MAX_CHEAT_CODES) count = MAX_CHEAT_CODES;
+
+    odroid_dialog_choice_t *choices = rg_alloc((size_t)(count + 1) * sizeof(odroid_dialog_choice_t), MEM_ANY);
+    char svalues[MAX_CHEAT_CODES][8];
+    for (int i = 0; i < count; i++) {
+        const char *label = CHOSEN_FILE->cheat_descs[i] ? CHOSEN_FILE->cheat_descs[i] : CHOSEN_FILE->cheat_codes[i];
+        choices[i].id        = i;
+        choices[i].label     = label;
+        choices[i].value     = svalues[i];
+        choices[i].enabled   = 1;
+        choices[i].update_cb = cheat_update_cb;
+    }
+    choices[count] = last;
+    odroid_overlay_dialog("Cheats", choices, 0, &gui_redraw_callback);
+    rg_free(choices);
+    odroid_settings_commit();
+}
 #endif
 
+/* A button: 1-tap instant launch if no save; sleek Resume/New card if save exists! */
 bool emulator_show_file_menu(retro_emulator_file_t *file)
 {
-    CHOSEN_FILE = file;
-    // char *save_path = odroid_system_get_path(ODROID_PATH_SAVE_STATE, emu_get_file_path(file));
-    // char *sram_path = odroid_system_get_path(ODROID_PATH_SAVE_SRAM, emu_get_file_path(file));
-    // bool has_save = odroid_sdcard_get_filesize(save_path) > 0;
-    // bool has_sram = odroid_sdcard_get_filesize(sram_path) > 0;
-    // bool is_fav = favorite_find(file) != NULL;
+    if (!file) return false;
+    bool has_save = emu_file_has_save(file);
 
-    bool has_save = 1;
-    bool has_sram = 0;
-    bool force_redraw = false;
-
-#if CHEAT_CODES == 1
-    odroid_dialog_choice_t last = ODROID_DIALOG_CHOICE_LAST;
-    odroid_dialog_choice_t cheat_row = {4, curr_lang->s_Cheat_Codes, "", 1, NULL};
-    odroid_dialog_choice_t cheat_choice = last; 
-    if (CHOSEN_FILE->cheat_count != 0) {
-        cheat_choice = cheat_row;
+    /* NJEMU 1-tap instant launch when no savestate is present! */
+    if (!has_save) {
+        gui_save_current_tab();
+        emulator_start(file, false, false, 0);
+        return false;
     }
 
-#endif
+    char ts[24];
+    rg_rtc_format_packed(odroid_settings_rom_save_time_get(file->id), ts, sizeof(ts));
 
     odroid_dialog_choice_t choices[] = {
-        {0, curr_lang->s_Resume_game, "", (has_save && (file->save_address != 0)) ? 1 : -1, NULL},
-        {1, curr_lang->s_New_game, "", 1, NULL},
+        {0, "Resume Game", ts,  1, NULL},
+        {1, "New Game",    "",  1, NULL},
         ODROID_DIALOG_CHOICE_SEPARATOR,
-        //{3, is_fav ? s_Del_favorite : s_Add_favorite, "", 1, NULL},
-		//ODROID_DIALOG_CHOICE_SEPARATOR,
-        {2, curr_lang->s_Delete_save, "", ((has_save || has_sram) && (file->save_address != 0)) ? 1 : -1, NULL},
-#if CHEAT_CODES == 1
-        ODROID_DIALOG_CHOICE_SEPARATOR,
-        cheat_choice,
-#endif
-
+        {2, "Delete Save", "",  1, NULL},
         ODROID_DIALOG_CHOICE_LAST
     };
-#if CHEAT_CODES == 1
-    if (CHOSEN_FILE->cheat_count == 0)
-        choices[4] = last;
-#endif
 
-    //Del Some item
-    if (file->save_address == 0)
-    {
-        choices[0] = choices[1];
-#if CHEAT_CODES == 1
-        choices[1] = choices[2];
-        choices[2] = choices[3];
-        choices[3] = choices[6];
-#else
-        choices[1] = choices[4];
-#endif
-    }
-
-    int sel = odroid_overlay_dialog(file->name, choices, has_save ? 0 : 1, &gui_redraw_callback);
-
+    int sel = odroid_overlay_dialog(file->name, choices, 0, &gui_redraw_callback);
     if (sel == 0 || sel == 1) {
         gui_save_current_tab();
         emulator_start(file, sel == 0, false, 0);
-    }
-    else if (sel == 2) {
-        if (odroid_overlay_confirm(curr_lang->s_Confiem_del_save, false, &gui_redraw_callback) == 1) {
+    } else if (sel == 2) {
+        if (odroid_overlay_confirm("Delete saved state?", false, &gui_redraw_callback) == 1) {
             store_erase(file->save_address, file->save_size);
+            odroid_settings_rom_save_time_set(file->id, 0u);
+            odroid_settings_commit();
         }
     }
-    else if (sel == 3) {
-        // if (is_fav)
-        //     favorite_remove(file);
-        // else
-        //     favorite_add(file);
+    return true;
+}
+
+/* B button: Game Options card (Play, Favorite toggle, Cheats, Delete Save, Info) */
+bool emulator_show_file_options(retro_emulator_file_t *file)
+{
+    if (!file) return false;
+    CHOSEN_FILE = file;
+
+    bool has_save = emu_file_has_save(file);
+    bool is_fav   = odroid_settings_rom_is_favorite(file->id);
+    char cheat_val[24] = "";
+
+    odroid_dialog_choice_t choices[10];
+    int idx = 0;
+
+    if (has_save) {
+        choices[idx++] = (odroid_dialog_choice_t){ 0, "Resume Game", "", 1, NULL };
+        choices[idx++] = (odroid_dialog_choice_t){ 1, "New Game",    "", 1, NULL };
+    } else {
+        choices[idx++] = (odroid_dialog_choice_t){ 1, "Start Game",  "", 1, NULL };
     }
-    else if (sel == 4) {
+    choices[idx++] = (odroid_dialog_choice_t)ODROID_DIALOG_CHOICE_SEPARATOR;
+    choices[idx++] = (odroid_dialog_choice_t){ 3, is_fav ? "Remove Favorite (*)" : "Add Favorite (*)", "", 1, NULL };
+
 #if CHEAT_CODES == 1
-        if (CHOSEN_FILE->cheat_count != 0)
-            show_cheat_dialog();
-        force_redraw = true;
+    if (file->cheat_count > 0) {
+        int n = (file->cheat_count < MAX_CHEAT_CODES) ? file->cheat_count : MAX_CHEAT_CODES;
+        int act = 0;
+        for (int i = 0; i < n; i++) {
+            if (odroid_settings_ActiveGameGenieCodes_is_enabled(file->id, i)) act++;
+        }
+        snprintf(cheat_val, sizeof(cheat_val), "%d/%d", act, n);
+        choices[idx++] = (odroid_dialog_choice_t){ 4, "Cheats", cheat_val, 1, NULL };
+    }
 #endif
+    if (has_save) {
+        choices[idx++] = (odroid_dialog_choice_t){ 2, "Delete Save", "", 1, NULL };
+    }
+    choices[idx++] = (odroid_dialog_choice_t){ 5, "Game Info", "", 1, NULL };
+    choices[idx++] = (odroid_dialog_choice_t)ODROID_DIALOG_CHOICE_LAST;
+
+    int sel = odroid_overlay_dialog(file->name, choices, 0, &gui_redraw_callback);
+    if (sel == 0 || sel == 1) {
+        gui_save_current_tab();
+        emulator_start(file, sel == 0, false, 0);
+    } else if (sel == 2) {
+        if (odroid_overlay_confirm("Delete saved state?", false, &gui_redraw_callback) == 1) {
+            store_erase(file->save_address, file->save_size);
+            odroid_settings_rom_save_time_set(file->id, 0u);
+            odroid_settings_commit();
+        }
+    } else if (sel == 3) {
+        odroid_settings_rom_toggle_favorite(file->id);
+        odroid_settings_commit();
+        emulator_refresh_favorites();
+    } else if (sel == 4) {
+#if CHEAT_CODES == 1
+        if (file->cheat_count > 0) show_cheat_dialog();
+#endif
+    } else if (sel == 5) {
+        emulator_show_file_info(file);
     }
 
-    // free(save_path);
-    // free(sram_path);
     CHOSEN_FILE = NULL;
-
-    return force_redraw;
+    return true;
 }
 
 void emulator_start(retro_emulator_file_t *file, bool load_state, bool start_paused, uint8_t save_slot)
 {
     printf("Retro-Go: Starting game: %s\n", file->name);
     rom_manager_set_active_file(file);
+    odroid_settings_rom_note_played(file->id);
+    odroid_settings_commit();
 
-    // odroid_settings_StartAction_set(load_state ? ODROID_START_ACTION_RESUME : ODROID_START_ACTION_NEWGAME);
-    // odroid_settings_RomFilePath_set(path);
-    // odroid_settings_commit();
-
-    // Boost to P4 280 MHz / 93.33 MHz OSPI for fast overlay copy, LZMA unpack, and savestate load
     power_set_tier(POWER_TIER_P4_280M);
-
-    // Gate menu-only peripheral clocks (JPEG, DMA2D) for lower battery consumption in-game
     power_enter_emu_mode();
 
-    // Reinit AHB & ITC RAM memory allocation + shared 0-wait DTCM emu overlay
     ahb_init();
     itc_init();
     memset(__dtcm_emu_start__, 0x0, (size_t)(__dtcm_emu_end__ - __dtcm_emu_start__));
 
-    // odroid_system_switch_app(((retro_emulator_t *)file->emulator)->partition);
-    retro_emulator_t *emu = file_to_emu(file);
-    if (strcmp(emu->system_name, "Nintendo Entertainment System") == 0) {
-#ifdef ENABLE_EMULATOR_NES
-        if ((size_t)&_OVERLAY_NES_FCEU_ITCM_SIZE > 0) {
-            memcpy(__itcram_end__, &_OVERLAY_NES_FCEU_ITCM_LOAD_START, (size_t)&_OVERLAY_NES_FCEU_ITCM_SIZE);
-        }
-        memcpy(&__RAM_EMU_START__, &_OVERLAY_NES_FCEU_LOAD_START, (size_t)&_OVERLAY_NES_FCEU_SIZE);
-        memset(&_OVERLAY_NES_FCEU_BSS_START, 0x0, (size_t)&_OVERLAY_NES_FCEU_BSS_SIZE);
-        SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_NES_FCEU_SIZE);
-        SCB_InvalidateICache();
-        __DSB();
-        __ISB();
-        app_main_nes_fceu(load_state, start_paused, save_slot);
-#endif
-    } else if (strcmp(emu->system_name, "Capcom CPS-1") == 0) {
-#ifdef ENABLE_EMULATOR_CPS1
-        if ((size_t)&_OVERLAY_CPS1_ITCM_SIZE > 0) {
-            memcpy(__itcram_end__, &_OVERLAY_CPS1_ITCM_LOAD_START, (size_t)&_OVERLAY_CPS1_ITCM_SIZE);
-        }
-        memcpy(&__RAM_EMU_START__, &_OVERLAY_CPS1_LOAD_START, (size_t)&_OVERLAY_CPS1_SIZE);
-        memset(&_OVERLAY_CPS1_BSS_START, 0x0, (size_t)&_OVERLAY_CPS1_BSS_SIZE);
-        SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_CPS1_SIZE);
-        SCB_InvalidateICache();
-        __DSB();
-        __ISB();
-        app_main_cps1(load_state, start_paused, save_slot);
-#endif
+    const emu_driver_t *drv = emu_driver_for_file(file);
+    if (drv && drv->start) {
+        drv->start(load_state, start_paused, save_slot);
     }
 }
 
-void emulators_init()
+void emulators_init(void)
 {
-#if !( defined(ENABLE_EMULATOR_NES) || defined(ENABLE_EMULATOR_CPS1) )
-    // Add FC as placeholder if no ROMs are present
-    add_emulator("Nintendo Entertainment System", "nes", "nes", "fceumm-go", 16, &pad_nes, &header_nes);
+#if !(defined(ENABLE_EMULATOR_NES) || defined(ENABLE_EMULATOR_CPS1))
+    add_emulator("Nintendo Entertainment System", "FC", "nes", 16, &pad_nes, &header_nes);
 #endif
-
 #ifdef ENABLE_EMULATOR_NES
-    add_emulator("Nintendo Entertainment System", "nes", "nes", "fceumm-go", 16, &pad_nes, &header_nes);
+    add_emulator("Nintendo Entertainment System", "FC", "nes", 16, &pad_nes, &header_nes);
 #endif
-
 #ifdef ENABLE_EMULATOR_CPS1
-    add_emulator("Capcom CPS-1", "cps1", "cps1x", "cps1-tcm", 0, &pad_cps1, &header_cps1);
+    add_emulator("Capcom CPS-1", "CPS1", "cps1x", 0, &pad_cps1, &header_cps1);
 #endif
+    favorites_tab = gui_add_tab("*", NULL, NULL, NULL, favorites_event_handler);
 }
 
 bool emulator_is_file_valid(retro_emulator_file_t *file)
@@ -529,6 +481,5 @@ bool emulator_is_file_valid(retro_emulator_file_t *file)
             }
         }
     }
-
     return false;
 }

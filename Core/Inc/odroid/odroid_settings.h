@@ -1,97 +1,103 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
-typedef enum
-{
-    ODROID_START_ACTION_RESUME = 0,
-    ODROID_START_ACTION_NEWGAME,
-    ODROID_START_ACTION_NETPLAY
-} ODROID_START_ACTION;
+/* Per-ROM persistent flags in rom_config_t.flags */
+#define ROM_FLAG_CONFIGURED      (1u << 0)  /* Per-ROM video/input overrides initialized */
+#define ROM_FLAG_FAVORITE        (1u << 1)  /* Bookmarked in Favorites ★ */
+#define ROM_FLAG_PERF_HUD        (1u << 2)  /* Perf HUD enabled for this ROM */
+#define ROM_FLAG_OVERSCAN_V      (1u << 3)  /* FC: vertical overscan crop */
+#define ROM_FLAG_OVERSCAN_H      (1u << 4)  /* FC: horizontal overscan crop */
+#define ROM_FLAG_SPRITE_LIMIT    (1u << 5)  /* FC: disable 8-sprite/scanline limit */
+#define ROM_FLAG_AUDIO_ALT       (1u << 6)  /* FC: 48kHz HQ; CPS1: Z80 mute skip OFF */
+#define ROM_FLAG_DIAL_AUTO       (1u << 7)  /* CPS1: Forgotten Worlds Auto-Aim */
+#define ROM_FLAG_DIP_CUSTOM      (1u << 8)  /* CPS1: custom DIP A/B/C override active */
 
-typedef enum
-{
-    ODROID_REGION_AUTO = 0,
-    ODROID_REGION_NTSC,
-    ODROID_REGION_PAL
-} ODROID_REGION;
+typedef struct __attribute__((packed)) {
+    uint32_t active_cheats;     /* 32-bit live cheat bitmask */
+    uint32_t save_time_packed;  /* Packed RTC timestamp when saved (0 = none) */
+    uint16_t flags;             /* ROM_FLAG_* bitmask */
+    uint16_t recent_seq;        /* Monotonic play order (0 = never played) */
+    uint8_t  dip[3];            /* CPS1 DIP A/B/C (valid when ROM_FLAG_DIP_CUSTOM set) */
+    uint8_t  video_cfg;         /* FC: [3:0]=pal, [5:4]=scaling, [7:6]=filter; CPS1: [1:0]=disp_mode */
+    uint8_t  turbo_cfg;         /* [1:0]=turbo_btns(0..3), [4:2]=turbo_speed(0..4), [6:5]=gt_mode(0..3) */
+    uint8_t  power_override;    /* 0=Global, 1=Auto Eco, 2=Max Batt, 3=Perf 280M */
+    uint8_t  fc_oc_mode;        /* FC: 0=Off, 1=2x-Postrender, 2=2x-VBlank */
+    uint8_t  reserved;
+} rom_config_t;
 
 void odroid_settings_init(void);
 void odroid_settings_reset(void);
 void odroid_settings_commit(void);
 
-int32_t odroid_settings_FontSize_get();
-void odroid_settings_FontSize_set(int32_t);
-
-int32_t odroid_settings_Volume_get();
-void odroid_settings_Volume_set(int32_t value);
-
-char* odroid_settings_RomFilePath_get();
-void odroid_settings_RomFilePath_set(const char* value);
-
-int32_t odroid_settings_Backlight_get();
-void odroid_settings_Backlight_set(int32_t value);
-
-int32_t odroid_settings_StartupApp_get();
-void odroid_settings_StartupApp_set(int32_t value);
-
-void* odroid_settings_StartupFile_get(void);
-void odroid_settings_StartupFile_set(void *value);
+/* Global UI & hardware settings */
+int32_t  odroid_settings_FontSize_get(void);
+void     odroid_settings_FontSize_set(int32_t value);
+int32_t  odroid_settings_Volume_get(void);
+void     odroid_settings_Volume_set(int32_t value);
+int32_t  odroid_settings_Backlight_get(void);
+void     odroid_settings_Backlight_set(int32_t value);
+void    *odroid_settings_StartupFile_get(void);
+void     odroid_settings_StartupFile_set(void *value);
 
 uint16_t odroid_settings_MainMenuTimeoutS_get(void);
-void odroid_settings_MainMenuTimeoutS_set(uint16_t value);
-
+void     odroid_settings_MainMenuTimeoutS_set(uint16_t value);
 uint16_t odroid_settings_MainMenuSelectedTab_get(void);
-void odroid_settings_MainMenuSelectedTab_set(uint16_t value);
-
+void     odroid_settings_MainMenuSelectedTab_set(uint16_t value);
 uint16_t odroid_settings_MainMenuCursor_get(void);
-void odroid_settings_MainMenuCursor_set(uint16_t value);
+void     odroid_settings_MainMenuCursor_set(uint16_t value);
 
-ODROID_START_ACTION odroid_settings_StartAction_get();
-void odroid_settings_StartAction_set(ODROID_START_ACTION value);
+int8_t   odroid_settings_colors_get(void);
+void     odroid_settings_colors_set(int8_t colors);
+int8_t   odroid_settings_font_get(void);
+void     odroid_settings_font_set(int8_t font);
 
-int32_t odroid_settings_AudioSink_get();
-void odroid_settings_AudioSink_set(int32_t value);
+/* Context-aware (per-ROM when ACTIVE_FILE != NULL, global in browser) */
+int8_t   odroid_settings_turbo_buttons_get(void);
+void     odroid_settings_turbo_buttons_set(int8_t turbo_buttons);
+uint8_t  odroid_settings_turbo_interval_get(void);
+void     odroid_settings_turbo_interval_set(uint8_t interval);
+uint8_t  odroid_settings_fc_gametime_mode_get(void);
+void     odroid_settings_fc_gametime_mode_set(uint8_t mode);
+uint8_t  odroid_settings_cps1_gametime_mode_get(void);
+void     odroid_settings_cps1_gametime_mode_set(uint8_t mode);
+uint8_t  odroid_settings_fc_audio_rate_get(void);
+void     odroid_settings_fc_audio_rate_set(uint8_t rate);
+uint8_t  odroid_settings_cps1_z80_mute_skip_get(void);
+void     odroid_settings_cps1_z80_mute_skip_set(uint8_t enable);
+int32_t  odroid_settings_DisplayScaling_get(void);
+void     odroid_settings_DisplayScaling_set(int32_t value);
+int32_t  odroid_settings_DisplayFilter_get(void);
+void     odroid_settings_DisplayFilter_set(int32_t value);
 
-ODROID_REGION odroid_settings_Region_get();
-void odroid_settings_Region_set(ODROID_REGION value);
+/* Power & idle policy */
+uint8_t  odroid_settings_power_profile_get(void);
+void     odroid_settings_power_profile_set(uint8_t profile);
+uint8_t  odroid_settings_effective_power_profile_get(void);
+uint8_t  odroid_settings_auto_dim_get(void);
+void     odroid_settings_auto_dim_set(uint8_t mode);
+uint8_t  odroid_settings_ingame_sleep_get(void);
+void     odroid_settings_ingame_sleep_set(uint8_t mode);
 
-int32_t odroid_settings_Palette_get();
-void odroid_settings_Palette_set(int32_t value);
-
-int32_t odroid_settings_SpriteLimit_get();
-void odroid_settings_SpriteLimit_set(int32_t value);
-
-int32_t odroid_settings_DisplayScaling_get();
-void odroid_settings_DisplayScaling_set(int32_t value);
-
-int32_t odroid_settings_DisplayFilter_get();
-void odroid_settings_DisplayFilter_set(int32_t value);
-
-int32_t odroid_settings_DisplayRotation_get();
-void odroid_settings_DisplayRotation_set(int32_t value);
-
-int32_t odroid_settings_DisplayOverscan_get();
-void odroid_settings_DisplayOverscan_set(int32_t value);
+/* Per-ROM configuration (v11 CONFIGFLASH) */
+rom_config_t *odroid_settings_rom_get(uint32_t rom_id);
+void          odroid_settings_rom_ensure_init(uint32_t rom_id, bool is_cps1, uint8_t cps1_default_disp);
+bool          odroid_settings_rom_is_favorite(uint32_t rom_id);
+void          odroid_settings_rom_toggle_favorite(uint32_t rom_id);
+void          odroid_settings_rom_note_played(uint32_t rom_id);
+uint16_t      odroid_settings_last_played_rom_id_get(void);
+uint32_t      odroid_settings_rom_save_time_get(uint32_t rom_id);
+void          odroid_settings_rom_save_time_set(uint32_t rom_id, uint32_t packed_rtc);
+uint8_t       odroid_settings_rom_power_override_get(uint32_t rom_id);
+void          odroid_settings_rom_power_override_set(uint32_t rom_id, uint8_t ov);
 
 #if CHEAT_CODES == 1
 bool odroid_settings_ActiveGameGenieCodes_is_enabled(uint32_t rom_id, int code_index);
 bool odroid_settings_ActiveGameGenieCodes_set(uint32_t rom_id, int code_index, bool enable);
 #endif
 
-bool odroid_settings_DebugMenuDebugClockAlwaysOn_get();
+bool odroid_settings_DebugMenuDebugClockAlwaysOn_get(void);
 void odroid_settings_DebugMenuDebugClockAlwaysOn_set(bool value);
-
-bool odroid_settings_DebugMenuMultisyncDebug_get();
+bool odroid_settings_DebugMenuMultisyncDebug_get(void);
 void odroid_settings_DebugMenuMultisyncDebug_set(bool value);
-
-/*** Generic functions ***/
-
-void odroid_settings_string_set(const char *key, const char *value);
-char* odroid_settings_string_get(const char *key, const char *default_value);
-
-int32_t odroid_settings_int32_get(const char *key, int32_t value_default);
-void odroid_settings_int32_set(const char *key, int32_t value);
-
-int32_t odroid_settings_app_int32_get(const char *key, int32_t value_default);
-void odroid_settings_app_int32_set(const char *key, int32_t value);

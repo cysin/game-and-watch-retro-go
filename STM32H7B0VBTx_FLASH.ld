@@ -154,6 +154,9 @@ SECTIONS
     __extflash_logo_data_start__ = .;
     *(.extflash_logo)
     . = ALIGN(4);
+    /* Keep ROM metadata tables in ExtFlash so Bank 2 stays independent of ROM count (16MB & 64MB) */
+    build/core/rom_manager.o (.rodata .rodata*)
+    . = ALIGN(4);
     __extflash_nes_start__ = .;
     build/core/logo*.o (.text .text* .rodata .rodata*)
     . = ALIGN(4);
@@ -189,7 +192,7 @@ SECTIONS
     build/nes_fceu/datalatch.o (.text .text*)
     build/nes_fceu/mmc1.o (.text .text*)
     build/nes_fceu/mmc3.o (.text .text*)
-    build/nes_fceu/main_nes_fceu.o (.text._blit* .text.blit* .text.screen_blit_nn* .text.update_sound_nes*)
+    build/nes_fceu/main_nes_fceu.o (.text.nes_repaint_menu_bg* .text.blit* .text.screen_blit_nn* .text.update_sound_nes*)
     . = ALIGN(4);
     ASSERT((. - ORIGIN(ITCMRAM)) <= LENGTH(ITCMRAM), "Error: FC ITCM overlay overflow (>64KB ITCMRAM)");
   } AT> EXTFLASH

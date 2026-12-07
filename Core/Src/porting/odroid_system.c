@@ -13,14 +13,6 @@ static uint skip;
 
 static sleep_hook_t sleep_hook = NULL;
 
-#define TURBOS_SPEED 10
-
-bool odroid_button_turbos(void) 
-{
-  int turbos = 1000 / TURBOS_SPEED;
-  return (get_elapsed_time() % turbos) < (turbos / 2);
-}
-
 void odroid_system_panic(const char *reason, const char *function, const char *file)
 {
     printf("*** PANIC: %s\n  *** FUNCTION: %s\n  *** FILE: %s\n", reason, function, file);
@@ -40,8 +32,9 @@ void odroid_system_init(int appId, int sampleRate)
     printf("%s: System ready!\n\n", __func__);
 }
 
-void odroid_system_emu_init(state_handler_t load, state_handler_t save, netplay_callback_t netplay_cb)
+void odroid_system_emu_init(state_handler_t load, state_handler_t save, void *netplay_cb)
 {
+    (void)netplay_cb;
     // currentApp.gameId = crc32_le(0, buffer, sizeof(buffer));
     currentApp.gameId = 0;
     currentApp.loadState = load;
@@ -107,31 +100,10 @@ void odroid_system_switch_app(int app)
     case 0:
         odroid_settings_StartupFile_set(0);
         odroid_settings_commit();
-
-        /**
-         * Setting these two places in memory tell tim's patched firmware
-         * bootloader running in bank 1 (0x08000000) to boot into retro-go
-         * immediately instead of the patched-stock-firmware..
-         *
-         * These are the last 8 bytes of the 128KB of DTCM RAM.
-         *
-         * This uses a technique described here:
-         *      https://stackoverflow.com/a/56439572
-         *
-         *
-         * For stuff not running a bootloader like this, these commands are
-         * harmless.
-         */
-        *((uint32_t *)0x2001FFF8) = 0x544F4F42; // "BOOT"
-        *((uint32_t *)0x2001FFFC) = (uint32_t) &__INTFLASH__; // vector table
-
-        NVIC_SystemReset();
+        gw_reboot_to_bank((uint32_t)&__INTFLASH__);
         break;
     case 9:
-        *((uint32_t *)0x2001FFF8) = 0x544F4F42; // "BOOT"
-        *((uint32_t *)0x2001FFFC) = (uint32_t) &__INTFLASH__; // vector table
-
-        NVIC_SystemReset();
+        gw_reboot_to_bank((uint32_t)&__INTFLASH__);
         break;
     default:
         assert(0);

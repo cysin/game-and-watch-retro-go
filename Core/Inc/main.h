@@ -108,32 +108,12 @@ void BSOD(BSOD_t fault, uint32_t pc, uint32_t lr) __attribute__((noreturn));
 void store_erase(const uint8_t *flash_ptr, uint32_t size);
 void store_save(const uint8_t *flash_ptr, const uint8_t *data, size_t size);
 void boot_magic_set(uint32_t magic);
-void oc_level_set(uint32_t level);
-uint32_t oc_level_get();
-uint32_t oc_level_gets();
-void uptime_inc(void);
 uint32_t uptime_get(void);
 
 /* USER CODE BEGIN EFP */
 
-typedef enum {
-  POWER_TIER_P0_64M  = 0, /*  64 MHz HSI, VOS3 (~1.0V), PLL1 OFF, OSPI 64 MHz */
-  POWER_TIER_P1_84M  = 1, /*  84 MHz,     VOS3 (~1.0V), OSPI 64 MHz */
-  POWER_TIER_P2_144M = 2, /* 144 MHz,     VOS2 (~1.1V), OSPI 72 MHz */
-  POWER_TIER_P3_224M = 3, /* 224 MHz,     VOS1 (~1.2V), OSPI 89.6 MHz */
-  POWER_TIER_P4_280M = 4, /* 280 MHz,     VOS0 (~1.3V), OSPI 93.33 MHz */
-  POWER_TIER_COUNT   = 5,
-} power_tier_t;
+#include "gw_power.h"
 
-void GW_EnterDeepSleep(void);
-void power_enter_emu_mode(void);
-void power_set_tier(power_tier_t tier);
-power_tier_t power_get_tier(void);
-uint16_t power_get_sysclk_mhz(void);
-uint8_t power_get_vos_level(void);
-void power_set_fc_lowpower(bool enable);
-void power_configure_csleep_gating(void);
-void power_set_audio_csleep_clocks(bool enable);
 uint32_t GW_GetBootButtons(void);
 void wdog_refresh(void);
 
@@ -182,7 +162,6 @@ int odroid_overlay_draw_text_line(uint16_t x_pos, uint16_t y_pos, uint16_t width
 #define BOOT_MAGIC_RESET    0x1fa1afe1
 #define BOOT_MAGIC_WATCHDOG 0xd066cafe
 #define BOOT_MAGIC_BSOD     0xbad00000
-#define BOOT_MAGIC_FLASHAPP 0xf1a5f1a5
 
 #define BOOT_MAGIC_BSOD_MASK 0xffff0000
 
