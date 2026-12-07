@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate/refresh roms/roms.json metadata skeleton for FC and CPS1 ROMs."""
+"""Generate/refresh roms/roms.json metadata skeleton for NES and CPS1 ROMs."""
 
 import json
 from pathlib import Path

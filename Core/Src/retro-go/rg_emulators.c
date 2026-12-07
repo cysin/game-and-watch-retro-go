@@ -76,7 +76,7 @@ static const emu_driver_t emu_drivers[] = {
 #ifdef ENABLE_EMULATOR_NES
     {
         .id             = EMU_ID_NES,
-        .short_name     = "FC",
+        .short_name     = "NES",
         .system_name    = "Nintendo Entertainment System",
         .start          = nes_driver_start,
         .apply_cheats   = update_cheats_nes_fceu,
@@ -461,10 +461,10 @@ void emulator_start(retro_emulator_file_t *file, bool load_state, bool start_pau
 void emulators_init(void)
 {
 #if !(defined(ENABLE_EMULATOR_NES) || defined(ENABLE_EMULATOR_CPS1))
-    add_emulator("Nintendo Entertainment System", "FC", "nes", 16, &pad_nes, &header_nes);
+    add_emulator("Nintendo Entertainment System", "NES", "nes", 16, &pad_nes, &header_nes);
 #endif
 #ifdef ENABLE_EMULATOR_NES
-    add_emulator("Nintendo Entertainment System", "FC", "nes", 16, &pad_nes, &header_nes);
+    add_emulator("Nintendo Entertainment System", "NES", "nes", 16, &pad_nes, &header_nes);
 #endif
 #ifdef ENABLE_EMULATOR_CPS1
     add_emulator("Capcom CPS-1", "CPS1", "cps1x", 0, &pad_cps1, &header_cps1);

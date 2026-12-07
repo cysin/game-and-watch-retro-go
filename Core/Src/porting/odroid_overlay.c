@@ -219,59 +219,42 @@ void odroid_overlay_clock(int x_pos, int y_pos)
     draw_clock_digit(dst_img, hour / 10, x_pos, y_pos, curr_colors->sel_c);
 };
 
-void odroid_overlay_draw_battery(int x_pos, int y_pos)
+static void draw_battery_icon_ex(int x_pos, int y_pos, uint16_t color_border,
+                                 uint16_t color_empty, uint16_t color_normal_fill,
+                                 odroid_battery_state_t bat)
 {
-    uint16_t percentage = odroid_input_read_battery().percentage;
-    odroid_battery_charge_state_t battery_state = odroid_input_read_battery().state;
-    uint16_t color_fill = curr_colors->sel_c;
-    uint16_t color_border = curr_colors->sel_c;
-    uint16_t color_empty = curr_colors->main_c;
-    uint16_t width_fill = 14 * percentage / 100;
-    uint16_t width_empty = 16; // - width_fill;
-    const unsigned char IMG_C_OUT[] = {
-        // width8, height:10
-        0x0e, //  ____###_
-        0x1e, //  ___####_
-        0x3c, //  __####__
-        0x7f, //  _#######
-        0xff, //  ########
-        0xff, //  ########
-        0xfe, //  #######_
-        0x3c, //  __####__
-        0x78, //  _####___
-        0x70, //  _###____
+    uint16_t percentage = bat.percentage > 100 ? 100 : bat.percentage;
+    odroid_battery_charge_state_t battery_state = bat.state;
+    uint16_t color_fill = color_normal_fill;
+    uint16_t width_fill = (uint16_t)((14u * percentage + 50u) / 100u);
+    if (percentage > 0 && width_fill == 0) width_fill = 1;
+    if (width_fill > 14) width_fill = 14;
+    const uint16_t width_empty = 16;
+
+    static const unsigned char IMG_C_OUT[10] = {
+        0x0e, 0x1e, 0x3c, 0x7f, 0xff, 0xff, 0xfe, 0x3c, 0x78, 0x70,
     };
-    const unsigned char IMG_C[] = {
-        // width8, height:10
-        0x00, //  ________
-        0x04, //  _____#__
-        0x08, //  ____#___
-        0x18, //  ___##___
-        0x3e, //  __#####_
-        0x7c, //  _#####__
-        0x18, //  ___##___
-        0x10, //  ___#____
-        0x20, //  __#_____
-        0x00, //  ________
+    static const unsigned char IMG_C[10] = {
+        0x00, 0x04, 0x08, 0x18, 0x3e, 0x7c, 0x18, 0x10, 0x20, 0x00,
     };
 
-    if (percentage < 20) color_fill = C_RED;
-    else if (percentage < 40)
-        color_fill = C_ORANGE;
+    if (percentage < 20)      color_fill = C_RED;
+    else if (percentage < 40) color_fill = C_ORANGE;
 
+    odroid_overlay_draw_fill_rect(x_pos + 1, y_pos + 1, width_empty, 8, color_empty);
     odroid_overlay_draw_rect(x_pos, y_pos, 18, 10, 1, color_border);
     odroid_overlay_draw_rect(x_pos + 17, y_pos + 3, 1, 4, 1, color_empty);
     odroid_overlay_draw_rect(x_pos + 18, y_pos + 2, 1, 6, 1, color_border);
     odroid_overlay_draw_rect(x_pos + 19, y_pos + 3, 1, 4, 1, color_border);
-    //odroid_overlay_draw_fill_rect(x_pos + 1, y_pos + 1, width_empty, 8, color_empty);
-    //odroid_overlay_draw_fill_rect(x_pos + 2, y_pos + 2, width_fill, 6, color_fill);
+
     pixel_t *dest = lcd_get_active_buffer();
 
     switch (battery_state)
     {
     case ODROID_BATTERY_CHARGE_STATE_BATTERY_MISSING:
     case ODROID_BATTERY_CHARGE_STATE_CHARGING:
-        odroid_overlay_draw_fill_rect(x_pos + 2, y_pos + 2, width_fill, 6, (battery_state == ODROID_BATTERY_CHARGE_STATE_BATTERY_MISSING) ? 0x00 : 0x07E0);
+        odroid_overlay_draw_fill_rect(x_pos + 2, y_pos + 2, width_fill, 6,
+            (battery_state == ODROID_BATTERY_CHARGE_STATE_BATTERY_MISSING) ? 0x0000 : 0x07E0);
         if ((get_elapsed_time() % 1000) < 800)
         {
             for (int y = 0; y < 10; y++)
@@ -279,24 +262,108 @@ void odroid_overlay_draw_battery(int x_pos, int y_pos)
                 for (int x = 0; x < 8; x++)
                 {
                     if (IMG_C[y] & (0x80 >> x))
-                    {
-                        dest[(y_pos + y) * ODROID_SCREEN_WIDTH + x_pos + 5 + x] = 0x0FFFF;
-                    }
+                        dest[(y_pos + y) * ODROID_SCREEN_WIDTH + x_pos + 5 + x] = 0xFFFF;
                     else if (IMG_C_OUT[y] & (0x80 >> x))
                         dest[(y_pos + y) * ODROID_SCREEN_WIDTH + x_pos + 5 + x] = color_empty;
-                };
-            };
-        };
-        //
+                }
+            }
+        }
         break;
     case ODROID_BATTERY_CHARGE_STATE_DISCHARGING:
         odroid_overlay_draw_fill_rect(x_pos + 2, y_pos + 2, width_fill, 6, color_fill);
-        //odroid_overlay_draw_fill_rect(x_pos + 22 / 2 - 3, y_pos + 10 / 2 - 1, 6, 2, color_battery);
         break;
     case ODROID_BATTERY_CHARGE_STATE_FULL:
         odroid_overlay_draw_fill_rect(x_pos + 2, y_pos + 2, width_empty - 2, 6, 0x07E0);
         break;
     }
+}
+
+void odroid_overlay_draw_battery(int x_pos, int y_pos)
+{
+    odroid_battery_state_t bat = odroid_input_read_battery();
+    draw_battery_icon_ex(x_pos, y_pos, curr_colors->sel_c, curr_colors->main_c, curr_colors->sel_c, bat);
+}
+
+static int format_battery_pct(odroid_battery_state_t bat, char *out, size_t len, uint16_t *txt_c_out)
+{
+    uint16_t pct = bat.percentage > 100 ? 100 : bat.percentage;
+    snprintf(out, len, "%u%%", (unsigned)pct);
+
+    uint16_t txt_c = curr_colors->sel_c;
+    if (bat.state == ODROID_BATTERY_CHARGE_STATE_CHARGING ||
+        bat.state == ODROID_BATTERY_CHARGE_STATE_FULL) {
+        txt_c = curr_colors->badge_s_c;
+    } else if (pct < 20) {
+        bool low_crit = (pct <= 15);
+        bool blink_hi = ((get_elapsed_time() % 1000u) < 500u);
+        txt_c = (low_crit && !blink_hi) ? curr_colors->sel_fg_c : C_RED;
+    } else if (pct < 40) {
+        txt_c = C_ORANGE;
+    }
+    if (txt_c_out) *txt_c_out = txt_c;
+    return i18n_get_text_width(out, curr_lang);
+}
+
+/* Draw right-aligned [HH:MM + Battery Icon + %] inside a GW_HUD_BAR_H (18px) top bar */
+void odroid_overlay_draw_clock_battery(int x_right, int y_bar)
+{
+    odroid_battery_state_t bat = odroid_input_read_battery();
+    char pct_str[8];
+    uint16_t pct_c = curr_colors->sel_c;
+    int pct_w = format_battery_pct(bat, pct_str, sizeof(pct_str), &pct_c);
+
+    const int clk_w = 36;
+    const int bat_w = 20;
+    const int gap_cb = 6;
+    const int gap_bp = 4;
+
+    int x_pct = x_right - pct_w;
+    int x_bat = x_pct - gap_bp - bat_w;
+    int x_clk = x_bat - gap_cb - clk_w;
+    if (x_clk < 0) x_clk = 0;
+
+    odroid_overlay_clock(x_clk, y_bar + 4);
+    draw_battery_icon_ex(x_bat, y_bar + 4, curr_colors->sel_c, curr_colors->main_c, curr_colors->sel_c, bat);
+    i18n_draw_text_line((uint16_t)x_pct, (uint16_t)(y_bar + 3), (uint16_t)(pct_w + 2),
+                        pct_str, pct_c, curr_colors->main_c, 1, curr_lang);
+}
+
+/* Top-right in-game Battery HUD (Time + Battery Icon + %), height = GW_HUD_BAR_H (18px) */
+void odroid_overlay_draw_battery_hud(void)
+{
+    odroid_battery_state_t bat = odroid_input_read_battery();
+    char pct_str[8];
+    int pct_w = format_battery_pct(bat, pct_str, sizeof(pct_str), NULL);
+
+    /* [6px pad][36px clock][6px gap][20px icon][4px gap][pct_w][5px pad] */
+    int box_w = 6 + 36 + 6 + 20 + 4 + pct_w + 5;
+    int rx = GW_LCD_WIDTH - box_w;
+    if (rx < 0) rx = 0;
+
+    bool low_crit = (bat.state == ODROID_BATTERY_CHARGE_STATE_DISCHARGING && bat.percentage <= 15);
+    uint16_t border_c = low_crit ? C_RED : curr_colors->border_c;
+
+    njemu_ui_fill_rect(rx, 0, box_w, GW_HUD_BAR_H, curr_colors->main_c);
+    njemu_ui_fill_rect(rx, GW_HUD_BAR_H - 1, box_w, 1, border_c);
+    njemu_ui_fill_rect(rx, 0, 1, GW_HUD_BAR_H, border_c);
+
+    odroid_overlay_draw_clock_battery(GW_LCD_WIDTH - 5, 0);
+}
+
+/* Top-left in-game Perf HUD matching Pause Menu telemetry bar, height = GW_HUD_BAR_H (18px) */
+void odroid_overlay_draw_perf_hud(const char *text)
+{
+    if (!text || !text[0]) return;
+    int tw = i18n_get_text_width(text, curr_lang);
+    int box_w = tw + 11;
+    if (box_w > 206) box_w = 206;
+
+    njemu_ui_fill_rect(0, 0, box_w, GW_HUD_BAR_H, curr_colors->main_c);
+    njemu_ui_fill_rect(0, GW_HUD_BAR_H - 1, box_w, 1, curr_colors->border_c);
+    njemu_ui_fill_rect(box_w - 1, 0, 1, GW_HUD_BAR_H, curr_colors->border_c);
+
+    i18n_draw_text_line(5, 3, (uint16_t)(box_w - 8), text,
+                        curr_colors->sel_c, curr_colors->main_c, 1, curr_lang);
 }
 
 static int get_dialog_items_count(odroid_dialog_choice_t *options)
@@ -314,16 +381,17 @@ static int get_dialog_items_count(odroid_dialog_choice_t *options)
 
 uint16_t get_darken_pixel_d(uint16_t color, uint16_t color1, uint16_t darken)
 {
-    int16_t r = (color1 & 0xF800);
-    if ((color & 0xF800) > (color1 & 0xF800))
-        r = (int16_t)((color1 & 0xF800) + (((color & 0xF800) - (color1 & 0xF800)) * darken / 100)) & 0xF800;
-    int16_t g = (color1 & 0x7E0);
-    if ((color & 0x07E0) > (color1 & 0x07E0))
-        g = (int16_t)((color1 & 0x07E0) + (((color & 0x07E0) - (color1 & 0x07E0)) * darken / 100)) & 0x07E0;
-    int16_t b = (color1 & 0x1F);
-    if ((color & 0x001F) > (color1 & 0x001F))
-        b = (int16_t)((color1 & 0x001F) + (((color & 0x001F) - (color1 & 0x001F)) * darken / 100)) & 0x001F;
-    return r | g | b;
+    if (darken > 100) darken = 100;
+    int r1 = (color1 >> 11) & 0x1F;
+    int g1 = (color1 >> 5)  & 0x3F;
+    int b1 =  color1        & 0x1F;
+    int r2 = (color  >> 11) & 0x1F;
+    int g2 = (color  >> 5)  & 0x3F;
+    int b2 =  color         & 0x1F;
+    int r = r1 + ((r2 - r1) * (int)darken) / 100;
+    int g = g1 + ((g2 - g1) * (int)darken) / 100;
+    int b = b1 + ((b2 - b1) * (int)darken) / 100;
+    return (uint16_t)(((r & 0x1F) << 11) | ((g & 0x3F) << 5) | (b & 0x1F));
 }
 
 uint16_t get_darken_pixel(uint16_t color, uint16_t darken)
@@ -359,11 +427,11 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
     int box_width = 64;
     int box_height = 64;
     int box_padding = 6;
-    int line_padding = 4;
+    int line_padding = 6;
     int cen_space = 12;
-    int box_color = curr_colors->bg_c;
-    int box_border_color = curr_colors->dis_c;
-    int box_text_color = curr_colors->sel_c;
+    uint16_t box_color        = curr_colors->surface_c;
+    uint16_t box_border_color = curr_colors->border_c;
+    uint16_t box_text_color   = curr_colors->text_c;
     odroid_dialog_choice_t separator = ODROID_DIALOG_CHOICE_SEPARATOR;
 
     int options_count = get_dialog_items_count(options);
@@ -390,6 +458,9 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
         {
             i_left[i] = i18n_get_text_width(options[i].label, curr_lang);
             i_right[i] = i18n_get_text_width(options[i].value, curr_lang);
+            if (options[i].id == 0x0F0F0E0E) {
+                i_right[i] += 34; /* Reserve space for 4 mini theme swatches + gap */
+            }
             i_width[i] = i_left[i] + i_right[i] + cen_space; //center space
             had_right = true;
             if (max_left < i_left[i])
@@ -516,11 +587,12 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
     int y = box_y + box_padding;
 
 
-    uint16_t fg, bg, color, inner_width = box_width - (box_padding * 2);
+    uint16_t fg, bg, inner_width = box_width - (box_padding * 2);
     if (header)
     {
         odroid_overlay_draw_rect(box_x - 1, box_y - 1, box_width + 2, row_height + 8, 1, box_border_color);
         odroid_overlay_draw_fill_rect(box_x, box_y, box_width, row_height + 7, curr_colors->main_c);
+        odroid_overlay_draw_fill_rect(box_x, box_y + row_height + 6, box_width, 1, curr_colors->sel_c);
         i18n_draw_text_line(x, box_y + 5, inner_width - 8, header, curr_colors->sel_c, curr_colors->main_c, 0, curr_lang);
         odroid_overlay_draw_fill_rect(x + inner_width - 2, box_y + 5, 4, 4, curr_colors->sel_c);
         odroid_overlay_draw_fill_rect(x + inner_width, box_y + 11, 2, 4, curr_colors->dis_c);
@@ -529,65 +601,83 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
 
     if (had_prior)
     {
-        odroid_overlay_draw_fill_rect(x, y, inner_width, 5, curr_colors->bg_c);
-        odroid_overlay_draw_fill_rect(x + 16, y + 2, inner_width - 32, 1, get_darken_pixel(curr_colors->main_c,70));
-        odroid_overlay_draw_fill_rect(x + 10, y + 3, inner_width - 20, 1, curr_colors->main_c);
-        odroid_overlay_draw_fill_rect(x + 6, y + 4, inner_width - 12, 1, get_darken_pixel(box_border_color, 80));
+        odroid_overlay_draw_fill_rect(x, y, inner_width, 5, box_color);
+        odroid_overlay_draw_fill_rect(x + 16, y + 2, inner_width - 32, 1, curr_colors->border_c);
+        odroid_overlay_draw_fill_rect(x + 10, y + 3, inner_width - 20, 1, curr_colors->sel_c);
+        odroid_overlay_draw_fill_rect(x + 6, y + 4, inner_width - 12, 1, curr_colors->border_c);
         y += 5;
     }
 
     for (int i = start_index; i <= end_index; i++)
     {
-        color = options[i].enabled >= 0 ? box_text_color : curr_colors->dis_c;
-        if (options[i].enabled >= 0)
-        {
-            fg = (i == sel) ? box_color : color;
-            bg = (i == sel) ? color : box_color;
+        bool is_sel = (i == sel && options[i].enabled >= 1);
+        uint16_t label_fg, val_fg;
+        if (is_sel) {
+            bg       = curr_colors->sel_bg_c;
+            label_fg = curr_colors->sel_fg_c;
+            val_fg   = curr_colors->sel_fg_c;
+        } else if (options[i].enabled == 0) {
+            bg       = box_color;
+            label_fg = curr_colors->dis_c;
+            val_fg   = box_text_color;
+        } else if (options[i].enabled < 0) {
+            bg       = box_color;
+            /* Confirm/alert message rows have no value; show crisp primary text */
+            label_fg = (options[i].value && options[i].value[0]) ? curr_colors->dis_c : box_text_color;
+            val_fg   = curr_colors->dis_c;
+        } else {
+            bg       = box_color;
+            label_fg = box_text_color;
+            val_fg   = box_text_color;
         }
-        else
-        {
-            fg = color;
-            bg = curr_colors->bg_c;
-        }
+        fg = label_fg;
 
         odroid_overlay_draw_fill_rect(x, y, inner_width, i_height[i] + 2 * row_margin, bg);
+        if (is_sel) {
+            odroid_overlay_draw_fill_rect(x, y, 3, i_height[i], curr_colors->sel_c);
+        }
         if (options[i].id == separator.id)
         {
-            odroid_overlay_draw_fill_rect(x, y, inner_width, i_height[i] + 2 * row_margin, curr_colors->bg_c);
+            odroid_overlay_draw_fill_rect(x, y, inner_width, i_height[i] + 2 * row_margin, box_color);
             odroid_overlay_draw_fill_rect(x + 6, y + row_margin + 2, inner_width - 12, 1, box_border_color);
         }
         else
         {
-            if (options[i].id == 0x0F0F0E0E) //color select
+            if (options[i].id == 0x0F0F0E0E) // Theme selector: 4 swatches + name
             {
-                i18n_draw_text_line(x + line_padding, y + row_margin, max_left, options[i].label, fg, bg, 0, curr_lang);
-                uint16_t *color = (uint16_t *)(options[i].value);
-                int c_b_w = (max_right - 2) / 4;
-                for (int j=0; j < 4; j++) {
-                    odroid_overlay_draw_fill_rect(
-                        x + inner_width - line_padding - (4 - j) * c_b_w - 1,
-                        y + row_margin,
-                        c_b_w,
-                        i_height[i] - 2 * row_margin,
-                        color[j + 1]);
+                i18n_draw_text_line(x + line_padding, y + row_margin, max_left, options[i].label, label_fg, bg, 0, curr_lang);
+                int txt_w = i18n_get_text_width(options[i].value, curr_lang);
+                int txt_x = x + inner_width - line_padding - txt_w;
+                i18n_draw_text_line(txt_x, y + row_margin, txt_w, options[i].value, val_fg, bg, 0, curr_lang);
+                const uint16_t swatches[4] = {
+                    curr_colors->bg_c, curr_colors->main_c, curr_colors->sel_c, curr_colors->text_c
                 };
-                odroid_overlay_draw_rect(x + inner_width - line_padding - 4 * c_b_w - 2, y + row_margin, 4 * c_b_w + 2, i_height[i] - 2 * row_margin, 1, fg);
+                int sw_w = 6;
+                int sw_h = i_height[i] - 2 * row_margin - 2;
+                if (sw_h < 6) sw_h = 6;
+                int sw_x = txt_x - 6 - 4 * sw_w - 2;
+                int sw_y = y + row_margin + 1;
+                if (sw_x > x + line_padding + i_left[i] + 4) {
+                    for (int j = 0; j < 4; j++) {
+                        odroid_overlay_draw_fill_rect(sw_x + 1 + j * sw_w, sw_y + 1, sw_w, sw_h - 2, swatches[j]);
+                    }
+                    odroid_overlay_draw_rect(sw_x, sw_y, 4 * sw_w + 2, sw_h, 1, is_sel ? curr_colors->sel_c : box_border_color);
+                }
             }
             else
             {
                 if (options[i].value && options[i].value[0])
                 {
-                    i18n_draw_text_line(x + line_padding, y + row_margin, max_left, options[i].label, fg, bg, 0, curr_lang);
+                    i18n_draw_text_line(x + line_padding, y + row_margin, max_left, options[i].label, label_fg, bg, 0, curr_lang);
                     int txt_w = i18n_get_text_width(options[i].value, curr_lang);
                     txt_w = (txt_w > max_right) ? max_right : txt_w;
                     i18n_draw_text(
                         x + inner_width - line_padding - txt_w,
                         y + row_margin,
                         txt_w, i_height[i],
-                         options[i].value, fg, bg, 0, curr_lang);
-                    //left,right paint;
+                        options[i].value, val_fg, bg, 0, curr_lang);
                 }
-                else  //single paint;
+                else
                     i18n_draw_text(
                         x + line_padding,
                         y + row_margin,
@@ -600,10 +690,10 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
         y += i_height[i];
     };
     if (had_next) {
-        odroid_overlay_draw_fill_rect(x, y, inner_width, 5, curr_colors->bg_c);
-        odroid_overlay_draw_fill_rect(x + 6, y + 1, inner_width - 12, 1, get_darken_pixel(box_border_color, 80));
-        odroid_overlay_draw_fill_rect(x + 10, y + 2, inner_width - 20, 1, curr_colors->main_c);
-        odroid_overlay_draw_fill_rect(x + 16, y + 3, inner_width - 32, 1, get_darken_pixel(curr_colors->main_c, 70));
+        odroid_overlay_draw_fill_rect(x, y, inner_width, 5, box_color);
+        odroid_overlay_draw_fill_rect(x + 6, y + 1, inner_width - 12, 1, curr_colors->border_c);
+        odroid_overlay_draw_fill_rect(x + 10, y + 2, inner_width - 20, 1, curr_colors->sel_c);
+        odroid_overlay_draw_fill_rect(x + 16, y + 3, inner_width - 32, 1, curr_colors->border_c);
         y += 5;
     }
 

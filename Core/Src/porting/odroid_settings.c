@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "odroid_system.h"
@@ -40,10 +41,10 @@ typedef struct {
     uint8_t  colors;
     uint8_t  turbo_buttons;
     uint8_t  turbo_interval;
-    uint8_t  fc_gametime_mode;
+    uint8_t  nes_gametime_mode;
     uint8_t  cps1_gametime_mode;
     uint8_t  power_profile;
-    uint8_t  fc_audio_rate;
+    uint8_t  nes_audio_rate;
     uint8_t  cps1_z80_mute_skip;
     uint8_t  auto_dim_mode;
     uint8_t  ingame_sleep_mode;
@@ -61,15 +62,16 @@ typedef struct persistent_config {
     uint8_t  font;
     uint8_t  turbo_buttons;       /* Global default: 0=Off, 1=A, 2=B, 3=A+B */
     uint8_t  turbo_interval;      /* Global default: 0=24Hz, 1=20Hz, 2=15Hz, 3=10Hz, 4=6Hz */
-    uint8_t  fc_gametime_mode;    /* Global default: 0=Start/Sel, 1=Turbo A/B Hold */
+    uint8_t  nes_gametime_mode;   /* Global default: 0=Start/Sel, 1=Turbo A/B Hold */
     uint8_t  cps1_gametime_mode;  /* Global default: 0=Auto+T-A, 1=AB+T-A, 2=B3+T-A, 3=Turbo A/B */
     uint8_t  power_profile;       /* Global default: 0=Auto Eco, 1=Max Batt, 2=Perf 280M */
-    uint8_t  fc_audio_rate;       /* Global default: 0=24kHz Eco, 1=48kHz HQ */
+    uint8_t  nes_audio_rate;      /* Global default: 0=24kHz Eco, 1=48kHz HQ */
     uint8_t  cps1_z80_mute_skip;  /* Global default: 0=Off, 1=On */
     uint8_t  auto_dim_mode;       /* 0=Off, 1=30s, 2=60s */
     uint8_t  ingame_sleep_mode;   /* 0=Off, 1=5m, 2=10m */
     bool     debug_clock_always_on;
     bool     multisync_debug;
+    uint8_t  battery_hud_off;     /* Uses natural padding byte before startup_file: 0=On (default), 1=Off */
 
     void    *startup_file;
 
@@ -86,6 +88,7 @@ typedef struct persistent_config {
 } persistent_config_t;
 
 _Static_assert(sizeof(rom_config_t) == 20, "rom_config_t must remain 20 bytes");
+_Static_assert(offsetof(persistent_config_t, startup_file) == 24, "battery_hud_off must preserve v11 layout");
 _Static_assert(sizeof(persistent_config_t) <= 4096, "persistent_config_t exceeds 4KB CONFIGFLASH sector");
 
 static const persistent_config_t persistent_config_default = {
@@ -98,15 +101,16 @@ static const persistent_config_t persistent_config_default = {
     .font                   = 0,
     .turbo_buttons          = 0,
     .turbo_interval         = 2,   /* 15Hz (2f on / 2f off) */
-    .fc_gametime_mode       = 1,   /* GAME/TIME = dedicated Turbo A/B Hold */
+    .nes_gametime_mode      = 1,   /* GAME/TIME = dedicated Turbo A/B Hold */
     .cps1_gametime_mode     = 0,   /* GAME = Auto(B3/AB), TIME = Turbo A Hold */
     .power_profile          = 0,   /* Auto Eco DVFS */
-    .fc_audio_rate          = 0,   /* 24 kHz Eco */
+    .nes_audio_rate         = 0,   /* 24 kHz Eco */
     .cps1_z80_mute_skip     = 1,   /* Skip CPS1 Z80 when muted */
     .auto_dim_mode          = 2,   /* 60s */
     .ingame_sleep_mode      = 1,   /* 5m */
     .debug_clock_always_on  = false,
     .multisync_debug        = false,
+    .battery_hud_off        = 0,   /* In-game Battery HUD ON by default */
     .startup_file           = NULL,
     .main_menu_timeout_s    = 60 * 10,
     .main_menu_selected_tab = 0,
@@ -147,10 +151,10 @@ void odroid_settings_init(void)
         if (v10.font < gui_font_count)                    persistent_config_ram.font = v10.font;
         if (v10.turbo_buttons <= 3)                       persistent_config_ram.turbo_buttons = v10.turbo_buttons;
         if (v10.turbo_interval <= 4)                      persistent_config_ram.turbo_interval = v10.turbo_interval;
-        if (v10.fc_gametime_mode <= 1)                    persistent_config_ram.fc_gametime_mode = v10.fc_gametime_mode;
+        if (v10.nes_gametime_mode <= 1)                   persistent_config_ram.nes_gametime_mode = v10.nes_gametime_mode;
         if (v10.cps1_gametime_mode <= 3)                  persistent_config_ram.cps1_gametime_mode = v10.cps1_gametime_mode;
         if (v10.power_profile <= 2)                       persistent_config_ram.power_profile = v10.power_profile;
-        if (v10.fc_audio_rate <= 1)                       persistent_config_ram.fc_audio_rate = v10.fc_audio_rate;
+        if (v10.nes_audio_rate <= 1)                      persistent_config_ram.nes_audio_rate = v10.nes_audio_rate;
         persistent_config_ram.cps1_z80_mute_skip = v10.cps1_z80_mute_skip ? 1u : 0u;
         if (v10.auto_dim_mode <= 2)                       persistent_config_ram.auto_dim_mode = v10.auto_dim_mode;
         if (v10.ingame_sleep_mode <= 2)                   persistent_config_ram.ingame_sleep_mode = v10.ingame_sleep_mode;
@@ -201,10 +205,10 @@ void odroid_settings_rom_ensure_init(uint32_t rom_id, bool is_cps1, uint8_t cps1
     uint8_t tb = persistent_config_ram.turbo_buttons & 3u;
     uint8_t sp = persistent_config_ram.turbo_interval <= 4u ? persistent_config_ram.turbo_interval : 2u;
     uint8_t gt = is_cps1 ? (persistent_config_ram.cps1_gametime_mode & 3u)
-                         : (persistent_config_ram.fc_gametime_mode & 1u);
+                         : (persistent_config_ram.nes_gametime_mode & 1u);
     rc->turbo_cfg = (uint8_t)(tb | (sp << 2) | (gt << 5));
     rc->power_override = 0u; /* Global */
-    rc->fc_oc_mode = 0u;
+    rc->nes_oc_mode = 0u;
 
     if (is_cps1) {
         rc->video_cfg = cps1_default_disp & 3u;
@@ -215,7 +219,7 @@ void odroid_settings_rom_ensure_init(uint32_t rom_id, bool is_cps1, uint8_t cps1
         uint8_t sc = persistent_config_ram.app[APPID_NES].disp_scaling & 3u;
         uint8_t fl = persistent_config_ram.app[APPID_NES].disp_filter & 3u;
         rc->video_cfg = (uint8_t)((fl << 6) | (sc << 4) | 0u); /* palette 0 */
-        if (persistent_config_ram.fc_audio_rate) {
+        if (persistent_config_ram.nes_audio_rate) {
             rc->flags |= ROM_FLAG_AUDIO_ALT;
         }
     }
@@ -360,23 +364,23 @@ void odroid_settings_turbo_interval_set(uint8_t interval)
     }
 }
 
-uint8_t odroid_settings_fc_gametime_mode_get(void)
+uint8_t odroid_settings_nes_gametime_mode_get(void)
 {
     rom_config_t *rc = active_rom_cfg();
     if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
         return (rc->turbo_cfg >> 5) & 1u;
     }
-    return persistent_config_ram.fc_gametime_mode ? 1u : 0u;
+    return persistent_config_ram.nes_gametime_mode ? 1u : 0u;
 }
 
-void odroid_settings_fc_gametime_mode_set(uint8_t mode)
+void odroid_settings_nes_gametime_mode_set(uint8_t mode)
 {
     uint8_t v = mode ? 1u : 0u;
     rom_config_t *rc = active_rom_cfg();
     if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
         rc->turbo_cfg = (uint8_t)((rc->turbo_cfg & ~(3u << 5)) | (v << 5));
     } else {
-        persistent_config_ram.fc_gametime_mode = v;
+        persistent_config_ram.nes_gametime_mode = v;
     }
 }
 
@@ -411,16 +415,16 @@ void odroid_settings_power_profile_set(uint8_t profile)
     persistent_config_ram.power_profile = (profile > 2u) ? 2u : profile;
 }
 
-uint8_t odroid_settings_fc_audio_rate_get(void)
+uint8_t odroid_settings_nes_audio_rate_get(void)
 {
     rom_config_t *rc = active_rom_cfg();
     if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
         return (rc->flags & ROM_FLAG_AUDIO_ALT) ? 1u : 0u;
     }
-    return persistent_config_ram.fc_audio_rate ? 1u : 0u;
+    return persistent_config_ram.nes_audio_rate ? 1u : 0u;
 }
 
-void odroid_settings_fc_audio_rate_set(uint8_t rate)
+void odroid_settings_nes_audio_rate_set(uint8_t rate)
 {
     uint8_t v = rate ? 1u : 0u;
     rom_config_t *rc = active_rom_cfg();
@@ -428,7 +432,7 @@ void odroid_settings_fc_audio_rate_set(uint8_t rate)
         if (v) rc->flags |= ROM_FLAG_AUDIO_ALT;
         else   rc->flags &= (uint16_t)~ROM_FLAG_AUDIO_ALT;
     } else {
-        persistent_config_ram.fc_audio_rate = v;
+        persistent_config_ram.nes_audio_rate = v;
     }
 }
 
@@ -474,6 +478,16 @@ uint8_t odroid_settings_ingame_sleep_get(void)
 void odroid_settings_ingame_sleep_set(uint8_t mode)
 {
     persistent_config_ram.ingame_sleep_mode = (mode > 2u) ? 2u : mode;
+}
+
+bool odroid_settings_battery_hud_get(void)
+{
+    return persistent_config_ram.battery_hud_off == 0u;
+}
+
+void odroid_settings_battery_hud_set(bool enable)
+{
+    persistent_config_ram.battery_hud_off = enable ? 0u : 1u;
 }
 
 int32_t odroid_settings_FontSize_get(void) { return persistent_config_ram.font_size; }

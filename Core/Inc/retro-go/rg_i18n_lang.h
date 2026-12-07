@@ -8,7 +8,7 @@ typedef struct
     const uint32_t codepage;
     const char *s_LangName;
 
-    // FC (FCEUmm) options
+    // NES (FCEUmm) options
     const char *s_Crop_Vertical_Overscan;
     const char *s_Crop_Horizontal_Overscan;
     const char *s_Disable_Sprite_Limit;

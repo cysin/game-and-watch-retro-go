@@ -11,6 +11,7 @@
 #include "rom_manager.h"
 #include "rg_i18n.h"
 #include "rg_rtc.h"
+#include "gui.h"
 #include "main_nes_fceu.h"
 #include <assert.h>
 #include "lzma.h"
@@ -44,13 +45,14 @@ static uint8_t overclocking_type = 0;
 static uint8_t allow_swap_disk = 0;
 #endif
 static bool disable_sprite_limit = false;
-static bool fc_perf_hud = false;
+static bool nes_perf_hud = false;
+static bool nes_swap_ab = false;
 static bool nes_is_mapper85 = false;
 static bool nes_sound_muted_state = false;
 static bool nes_rate_dirty = false;
 static uint32_t nes_active_rate = 24000;
-static char fc_hud_buf[40];
-static uint8_t fc_hud_tick = 0;
+static char nes_hud_buf[40];
+static uint8_t nes_hud_tick = 0;
 
 uint8_t *UNIFchrrama = 0;
 
@@ -322,16 +324,17 @@ static void nesInputUpdate(odroid_gamepad_state_t *joystick)
     if (joystick->values[ODROID_INPUT_DOWN]) {
         input_buf |= JOY_DOWN;
     }
-    if (joystick->values[ODROID_INPUT_A]) {
-        input_buf |= JOY_A;
-    }
-    if (joystick->values[ODROID_INPUT_B]) {
-        input_buf |= JOY_B;
+    if (!nes_swap_ab) {
+        if (joystick->values[ODROID_INPUT_A]) input_buf |= JOY_A;
+        if (joystick->values[ODROID_INPUT_B]) input_buf |= JOY_B;
+    } else {
+        if (joystick->values[ODROID_INPUT_A]) input_buf |= JOY_B;
+        if (joystick->values[ODROID_INPUT_B]) input_buf |= JOY_A;
     }
     // Game / Time buttons on Zelda G&W:
-    //   mode 1 (default): Dedicated Famicom Turbo-A / Turbo-B hold buttons!
+    //   mode 1 (default): Dedicated NES Turbo-A / Turbo-B hold buttons!
     //   mode 0          : Classic Start / Select mirror
-    if (odroid_settings_fc_gametime_mode_get() != 0) {
+    if (odroid_settings_nes_gametime_mode_get() != 0) {
         bool pulse = common_turbo_is_active();
         if (joystick->values[ODROID_INPUT_START] && pulse) {
             input_buf |= JOY_A;
@@ -613,15 +616,17 @@ static void nes_sync_rom_cfg(void)
     rom_config_t *rc = odroid_settings_rom_get(ACTIVE_FILE->id);
     if (!rc) return;
     rc->video_cfg = (uint8_t)((rc->video_cfg & ~0x0Fu) | (palette_index & 0x0Fu));
-    rc->fc_oc_mode = overclocking_type;
+    rc->nes_oc_mode = overclocking_type;
     if (crop_overscan_v)      rc->flags |= ROM_FLAG_OVERSCAN_V;
     else                      rc->flags &= (uint16_t)~ROM_FLAG_OVERSCAN_V;
     if (crop_overscan_h)      rc->flags |= ROM_FLAG_OVERSCAN_H;
     else                      rc->flags &= (uint16_t)~ROM_FLAG_OVERSCAN_H;
     if (disable_sprite_limit) rc->flags |= ROM_FLAG_SPRITE_LIMIT;
     else                      rc->flags &= (uint16_t)~ROM_FLAG_SPRITE_LIMIT;
-    if (fc_perf_hud)          rc->flags |= ROM_FLAG_PERF_HUD;
+    if (nes_perf_hud)         rc->flags |= ROM_FLAG_PERF_HUD;
     else                      rc->flags &= (uint16_t)~ROM_FLAG_PERF_HUD;
+    if (nes_swap_ab)          rc->flags |= ROM_FLAG_SWAP_AB;
+    else                      rc->flags &= (uint16_t)~ROM_FLAG_SWAP_AB;
 }
 
 uint8_t nes_fe_get_palette(void) { return palette_index; }
@@ -653,11 +658,18 @@ void nes_fe_set_cpu_oc(uint8_t mode) {
     update_overclocking(overclocking_type);
     nes_sync_rom_cfg();
 }
-bool nes_fe_get_perf_hud(void) { return fc_perf_hud; }
-void nes_fe_set_perf_hud(bool on) { fc_perf_hud = on; nes_sync_rom_cfg(); }
+bool nes_fe_get_perf_hud(void) { return nes_perf_hud; }
+void nes_fe_set_perf_hud(bool on) { nes_perf_hud = on; nes_sync_rom_cfg(); }
+bool nes_fe_get_swap_ab(void) { return nes_swap_ab; }
+void nes_fe_set_swap_ab(bool swap) { nes_swap_ab = swap; nes_sync_rom_cfg(); }
 bool nes_fe_is_mapper85(void) { return nes_is_mapper85; }
 void nes_fe_mark_audio_rate_dirty(void) { nes_rate_dirty = true; }
-void nes_fe_reset_game(void) { FCEUI_ResetNES(); }
+void nes_fe_reset_game(void) {
+    FCEUI_ResetNES();
+#if CHEAT_CODES == 1
+    update_cheats_nes_fceu();
+#endif
+}
 
 static void update_overclocking(uint8_t oc_profile)
 {
@@ -709,63 +721,48 @@ static int GGisvalid(const char *code)
    return 1;
 }
 
-void apply_cheat_code(const char *cheatcode) {
-    uint16 a;
-    uint8  v;
-    int    c;
-    int    type = 1;
+static void apply_cheat_code(const char *cheatcode) {
+    if (!cheatcode || !cheatcode[0]) return;
     char temp[256];
-    char *codepart;
+    snprintf(temp, sizeof(temp), "%s", cheatcode);
+    char *codepart = strtok(temp, "+,;._ ");
 
-    strcpy(temp, cheatcode);
-    codepart = strtok(temp, "+,;._ ");
-
-    while (codepart)
-    {
+    while (codepart) {
+        uint16 a = 0;
+        uint8  v = 0;
+        int    c = -1;
+        int    type = 1;
         size_t codepart_len = strlen(codepart);
-        if ((codepart_len == 7) && (codepart[4]==':'))
-        {
-            /* raw code in xxxx:xx format */
-            printf("Cheat code added: '%s' (Raw)\n", codepart);
+
+        if ((codepart_len == 7u) && (codepart[4] == ':')) {
+            /* Raw code in xxxx:xx format */
             codepart[4] = '\0';
-            a = strtoul(codepart, NULL, 16);
-            v = strtoul(codepart + 5, NULL, 16);
+            a = (uint16)strtoul(codepart, NULL, 16);
+            v = (uint8)strtoul(codepart + 5, NULL, 16);
             c = -1;
-            /* Zero-page addressing modes don't go through the normal read/write handlers in FCEU, so
-            * we must do the old hacky method of RAM cheats. */
-            if (a < 0x0100) type = 0;
+            /* RAM & WRAM ($0000-$7FFF) use periodic write; ROM ($8000-$FFFF) uses read substitution */
+            type = (a < 0x8000u) ? 0 : 1;
             FCEUI_AddCheat(NULL, a, v, c, type);
-        }
-        else if ((codepart_len == 10) && (codepart[4] == '?') && (codepart[7] == ':'))
-        {
-            /* raw code in xxxx?xx:xx */
-            printf("Cheat code added: '%s' (Raw)\n", codepart);
+        } else if ((codepart_len == 10u) && (codepart[4] == '?') && (codepart[7] == ':')) {
+            /* Raw code in xxxx?cc:vv format */
             codepart[4] = '\0';
             codepart[7] = '\0';
-            a = strtoul(codepart, NULL, 16);
-            v = strtoul(codepart + 8, NULL, 16);
-            c = strtoul(codepart + 5, NULL, 16);
-            /* Zero-page addressing modes don't go through the normal read/write handlers in FCEU, so
-            * we must do the old hacky method of RAM cheats. */
-            if (a < 0x0100) type = 0;
+            a = (uint16)strtoul(codepart, NULL, 16);
+            c = (int)strtoul(codepart + 5, NULL, 16);
+            v = (uint8)strtoul(codepart + 8, NULL, 16);
+            type = (a < 0x8000u) ? 0 : 1;
+            FCEUI_AddCheat(NULL, a, v, c, type);
+        } else if (GGisvalid(codepart) && FCEUI_DecodeGG(codepart, &a, &v, &c)) {
+            FCEUI_AddCheat(NULL, a, v, c, 1);
+        } else if (FCEUI_DecodePAR(codepart, &a, &v, &c, &type)) {
             FCEUI_AddCheat(NULL, a, v, c, type);
         }
-        else if (GGisvalid(codepart) && FCEUI_DecodeGG(codepart, &a, &v, &c))
-        {
-            FCEUI_AddCheat(NULL, a, v, c, type);
-            printf("Cheat code added: '%s' (GG)\n", codepart);
-        }
-        else if (FCEUI_DecodePAR(codepart, &a, &v, &c, &type))
-        {
-            FCEUI_AddCheat(NULL, a, v, c, type);
-            printf("Cheat code added: '%s' (PAR)\n", codepart);
-        }
-        codepart = strtok(NULL,"+,;._ ");
+        codepart = strtok(NULL, "+,;._ ");
     }
 }
 
 void update_cheats_nes_fceu(void) {
-    FCEU_FlushGameCheats();
+    FCEU_ResetCheats();
     if (ACTIVE_FILE != NULL) {
         for (int i = 0; i < MAX_CHEAT_CODES && i < ACTIVE_FILE->cheat_count; i++) {
             if (odroid_settings_ActiveGameGenieCodes_is_enabled(ACTIVE_FILE->id, i)) {
@@ -773,7 +770,6 @@ void update_cheats_nes_fceu(void) {
             }
         }
     }
-    FCEU_PowerCheats();
 }
 #else
 void update_cheats_nes_fceu(void) {}
@@ -804,20 +800,22 @@ int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slo
         crop_overscan_v      = (rc->flags & ROM_FLAG_OVERSCAN_V)   != 0u;
         crop_overscan_h      = (rc->flags & ROM_FLAG_OVERSCAN_H)   != 0u;
         disable_sprite_limit = (rc->flags & ROM_FLAG_SPRITE_LIMIT) != 0u;
-        fc_perf_hud          = (rc->flags & ROM_FLAG_PERF_HUD)     != 0u;
-        overclocking_type    = (rc->fc_oc_mode <= 2u) ? rc->fc_oc_mode : 0u;
+        nes_perf_hud         = (rc->flags & ROM_FLAG_PERF_HUD)     != 0u;
+        nes_swap_ab          = (rc->flags & ROM_FLAG_SWAP_AB)      != 0u;
+        overclocking_type    = (rc->nes_oc_mode <= 2u) ? rc->nes_oc_mode : 0u;
     } else {
         palette_index = 0;
         crop_overscan_v = false;
         crop_overscan_h = false;
         disable_sprite_limit = false;
-        fc_perf_hud = false;
+        nes_perf_hud = false;
+        nes_swap_ab = false;
         overclocking_type = 0;
     }
     nes_sound_muted_state = false;
     nes_rate_dirty = false;
-    fc_hud_tick = 0;
-    fc_hud_buf[0] = '\0';
+    nes_hud_tick = 0;
+    nes_hud_buf[0] = '\0';
 
     lcd_clear_buffers();
     common_emu_frame_loop_reset();
@@ -849,7 +847,7 @@ int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slo
     if (nes_is_mapper85) {
         sndsamplerate = NES_FREQUENCY_18K;
     } else {
-        sndsamplerate = odroid_settings_fc_audio_rate_get() ? NES_FREQUENCY_48K : NES_FREQUENCY_24K;
+        sndsamplerate = odroid_settings_nes_audio_rate_get() ? NES_FREQUENCY_48K : NES_FREQUENCY_24K;
     }
     nes_active_rate = sndsamplerate;
 
@@ -909,7 +907,7 @@ int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slo
     update_cheats_nes_fceu();
 #endif
 
-    /* Start FC smoothly at P2 160 MHz VOS2; Auto-DVFS settles to P0/P1 (64/88 MHz VOS3) */
+    /* Start NES smoothly at P2 160 MHz VOS2; Auto-DVFS settles to P0/P1 (64/88 MHz VOS3) */
     common_emu_dvfs_reset(POWER_TIER_P2_144M);
 
     while(1) {
@@ -924,14 +922,14 @@ int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slo
         /* Apply runtime 24kHz <-> 48kHz audio rate toggle cleanly */
         if (nes_rate_dirty && !nes_is_mapper85) {
             nes_rate_dirty = false;
-            nes_active_rate = odroid_settings_fc_audio_rate_get() ? NES_FREQUENCY_48K : NES_FREQUENCY_24K;
+            nes_active_rate = odroid_settings_nes_audio_rate_get() ? NES_FREQUENCY_48K : NES_FREQUENCY_24K;
             samplesPerFrame = nes_active_rate / (FSettings.PAL ? 50 : 60);
             audio_set_configured_frequency(nes_active_rate);
             audio_start_playing(samplesPerFrame);
             FCEUI_Sound(nes_sound_muted_state ? 0 : nes_active_rate);
         }
 
-        /* Sync FC zero-decode mute state with hardware volume/mute */
+        /* Sync NES zero-decode mute state with hardware volume/mute */
         bool is_muted = common_emu_sound_loop_is_muted();
         if (is_muted != nes_sound_muted_state) {
             nes_sound_muted_state = is_muted;
@@ -971,18 +969,18 @@ int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slo
         uint32_t busy_cycles = common_emu_get_dwt_cycles();
 
         if (drawFrame) {
-            if (fc_perf_hud) {
-                if ((fc_hud_tick++ & 7u) == 0u || fc_hud_buf[0] == '\0') {
+            if (nes_perf_hud) {
+                if ((nes_hud_tick++ & 7u) == 0u || nes_hud_buf[0] == '\0') {
                     const char *aud = nes_sound_muted_state ? "MUTE" :
                                       (nes_active_rate == NES_FREQUENCY_48K ? "48k" :
                                        (nes_active_rate == NES_FREQUENCY_24K ? "24k" : "18k"));
-                    snprintf(fc_hud_buf, sizeof(fc_hud_buf), "FC %uM V%u C:%u%% W:%u%% %s",
+                    snprintf(nes_hud_buf, sizeof(nes_hud_buf), "NES %uM V%u C:%u%% W:%u%% %s",
                              (unsigned)power_get_sysclk_mhz(),
                              (unsigned)power_get_vos_level(),
                              (unsigned)common_emu_dvfs_get_busy_pct(),
                              (unsigned)common_cpumon_get_wfi_pct(), aud);
                 }
-                odroid_overlay_draw_text(4, 0, (uint16_t)(strlen(fc_hud_buf) * 8u), fc_hud_buf, C_GW_YELLOW, C_BLACK);
+                odroid_overlay_draw_perf_hud(nes_hud_buf);
             }
             lcd_swap();
         }

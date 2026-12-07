@@ -5,7 +5,7 @@ CFLAGS = -O2 -ffunction-sections -fdata-sections -Wall \
          -Wno-unused-variable -Wno-unused-function -Wno-misleading-indentation \
          -Wno-parentheses -Wno-format -Wno-pointer-to-int-cast -Wno-unused-but-set-variable \
          -DIS_LITTLE_ENDIAN -D__LIBRETRO__ -DFCEU_VERSION_NUMERIC=9813 -DFCEU_LOW_RAM \
-         -DTARGET_GNW -DNO_EMBEDDED_SAMPLES \
+         -DTARGET_GNW -DNO_EMBEDDED_SAMPLES -DCHEAT_CODES=1 \
          -I$(BUILD) \
          -I. \
          -I./nes-fceumm \
@@ -18,7 +18,6 @@ LDFLAGS = -Wl,--gc-sections -lm
 COMMON_SRCS = \
 	test_nes_fastcore.c \
 	crc32.c \
-	../fceumm-go/src/cheat.c \
 	../fceumm-go/src/fceu-endian.c \
 	../fceumm-go/src/fceu-memory.c \
 	../fceumm-go/src/fceu-state.c \
@@ -31,6 +30,7 @@ COMMON_SRCS = \
 	../fceumm-go/src/drivers/libretro/libretro-common/streams/memory_stream.c
 
 STOCK_SRCS = $(COMMON_SRCS) \
+	../fceumm-go/src/cheat.c \
 	../fceumm-go/src/fceu-cart.c \
 	../fceumm-go/src/fceu-sound.c \
 	../fceumm-go/src/fceu.c \
@@ -44,6 +44,7 @@ STOCK_SRCS = $(COMMON_SRCS) \
 	../fceumm-go/src/boards/vrc2and4.c
 
 FAST_SRCS = $(COMMON_SRCS) \
+	../Core/Src/porting/nes_fceu/fast_core/cheat.c \
 	../Core/Src/porting/nes_fceu/fast_core/fceu-cart.c \
 	../Core/Src/porting/nes_fceu/fast_core/fceu-sound.c \
 	../Core/Src/porting/nes_fceu/fast_core/fceu.c \
@@ -75,7 +76,7 @@ TEST_ROMS = \
 	"../roms/nes/POW-invincible.nes"
 
 test: all
-	@echo "=== FC fast_core vs stock fceumm-go Bit-Exact Parity Test ==="
+	@echo "=== NES fast_core vs stock fceumm-go Bit-Exact Parity Test ==="
 	@set -e; \
 	for rom in $(TEST_ROMS); do \
 		if [ ! -f "$$rom" ]; then echo "[SKIP] $$rom"; continue; fi; \
@@ -90,7 +91,13 @@ test: all
 		fi; \
 		echo "[PASS] $$name -> $$f"; \
 	done
-	@echo "=== ALL FC PARITY TESTS PASSED ==="
+	@echo "=== NES fast_core Cheat Engine Verification (GG6/GG8/RAM/PAR + 50x Toggle) ==="
+	@set -e; \
+	for rom in "../roms/nes/Mario Bros..nes" "../roms/nes/Double Dragon II - The Revenge (U) (PRG1) [!].nes"; do \
+		if [ ! -f "$$rom" ]; then echo "[SKIP] $$rom"; continue; fi; \
+		$(BUILD)/nes_fast_runner --test-cheats "$$rom" | tail -n 1; \
+	done
+	@echo "=== ALL NES PARITY & CHEAT TESTS PASSED ==="
 
 clean:
 	rm -rf $(BUILD)

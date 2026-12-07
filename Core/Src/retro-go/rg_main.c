@@ -64,9 +64,7 @@ static bool colors_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event
         odroid_settings_colors_set(colors);
     }
     curr_colors = (colors_t *)(&gui_colors[colors]);
-    option->value[0] = 0;
-    option->value[10] = 0;
-    memcpy(option->value + 2, curr_colors, sizeof(colors_t));
+    snprintf(option->value, 24, "%s", curr_colors->name);
     return event == ODROID_DIALOG_ENTER;
 }
 
@@ -372,6 +370,18 @@ static bool main_menu_ingame_sleep_cb(odroid_dialog_choice_t *option, odroid_dia
     return event == ODROID_DIALOG_ENTER;
 }
 
+static bool main_menu_battery_hud_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+{
+    (void)repeat;
+    bool on = odroid_settings_battery_hud_get();
+    if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_PREV) {
+        on = !on;
+        odroid_settings_battery_hud_set(on);
+    }
+    strcpy(option->value, on ? "On" : "Off");
+    return event == ODROID_DIALOG_ENTER;
+}
+
 static void handle_options_menu(void);
 static void handle_time_menu(void);
 
@@ -400,8 +410,9 @@ static void handle_options_menu()
 {
     char font_value[16];
     char timeout_value[16];
-    char colors_value[16];
+    char colors_value[24];
     char power_value[16];
+    char batt_hud_value[8];
     char dim_value[8];
     char isleep_value[8];
 
@@ -409,6 +420,7 @@ static void handle_options_menu()
         ODROID_DIALOG_CHOICE_SEPARATOR,
         {0, curr_lang->s_Font, font_value, 1, &font_update_cb},
         {0x0F0F0E0E, curr_lang->s_Colors, colors_value, 1, &colors_update_cb},
+        {0, "Battery HUD", batt_hud_value, 1, &main_menu_battery_hud_cb},
         ODROID_DIALOG_CHOICE_SEPARATOR,
         {0, "Power Mode", power_value, 1, &common_emu_power_profile_cb},
         {0, "Auto Dim", dim_value, 1, &main_menu_auto_dim_cb},
@@ -477,7 +489,7 @@ void retro_loop()
     int selected_tab_last = -1;
     uint32_t idle_s;
 
-    /* Initialize all tabs upfront so top header pill counts [FC 16] [CPS1 2] [* n] are always live */
+    /* Initialize all tabs upfront so top header pill counts [NES 16] [CPS1 2] [* n] are always live */
     for (int i = 0; i < gui.tabcount; i++) {
         gui_init_tab(gui.tabs[i]);
     }

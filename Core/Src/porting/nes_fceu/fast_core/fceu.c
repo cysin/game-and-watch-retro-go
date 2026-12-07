@@ -97,8 +97,14 @@ uint32 fceu_fast_cartbr_mask;
 uint8  fceu_fast_ram_read_ok;
 uint8  fceu_fast_ram_write_ok;
 extern DECLFR(CartBR);
+#if CHEAT_CODES == 1
+extern uint32 fceu_cheat_page_mask;
+extern uint8  fceu_cheat_sub_count;
+extern int    fceu_cheat_probe_sub(uint16 addr, uint8 *out_val);
+extern uint8  fceu_cheat_apply_compare(uint16 addr, uint8 raw_val);
+#endif
 
-static void fceu_rebuild_fast_masks(void)
+void fceu_rebuild_fast_masks(void)
 {
 	uint32 mask = 0;
 	uint8 ram_r_ok = 1;
@@ -132,6 +138,12 @@ static void fceu_rebuild_fast_masks(void)
 #ifdef FCEU_ENABLE_GAMEGENIE_ROM
 	if (RWWrap) {
 		mask &= 0x0000FFFFu;
+	}
+#endif
+#if CHEAT_CODES == 1
+	mask &= ~fceu_cheat_page_mask;
+	if (fceu_cheat_page_mask & 1u) {
+		ram_r_ok = 0;
 	}
 #endif
 	fceu_fast_cartbr_mask = mask;
@@ -334,7 +346,7 @@ readfunc FASTAPASS(1) GetReadHandler(int32 a)
 }
 
 #ifdef FCEU_LOW_RAM
-uint8 fceu_read(int32 a) {
+static uint8 fceu_read_raw(int32 a) {
 	/* Search in dynamically assigned functions */
 	for (int i = memRead_index-1; i >= 0; i--) {
 		if ((a >= MemRead[i].min_range) && (a <= MemRead[i].max_range) ) {
@@ -383,6 +395,21 @@ uint8 fceu_read(int32 a) {
 	}
 
 	return(X.DB);
+}
+
+uint8 fceu_read(int32 a) {
+#if CHEAT_CODES == 1
+	if (__builtin_expect(fceu_cheat_sub_count != 0, 0) &&
+	    ((fceu_cheat_page_mask >> ((uint32)a >> 11)) & 1u)) {
+		uint8 patched;
+		int match = fceu_cheat_probe_sub((uint16)a, &patched);
+		if (match > 0) return patched;
+		uint8 raw = fceu_read_raw(a);
+		if (match < 0) return fceu_cheat_apply_compare((uint16)a, raw);
+		return raw;
+	}
+#endif
+	return fceu_read_raw(a);
 }
 #endif
 

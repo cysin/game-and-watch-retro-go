@@ -13,6 +13,8 @@ uint8_t cps1_fe_get_dial_mode(void);
 void    cps1_fe_set_dial_mode(uint8_t mode);
 bool    cps1_fe_get_perf_hud(void);
 void    cps1_fe_set_perf_hud(bool on);
+bool    cps1_fe_get_swap_ab(void);
+void    cps1_fe_set_swap_ab(bool swap);
 bool    cps1_fe_is_vertical(void);
 bool    cps1_fe_is_qsound(void);
 bool    cps1_fe_is_dial(void);

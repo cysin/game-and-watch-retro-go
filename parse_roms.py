@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ROM importer & build metadata generator for Game & Watch Zelda (FC + CPS1)."""
+"""ROM importer & build metadata generator for Game & Watch Zelda (NES + CPS1)."""
 
 import argparse
 import json
@@ -589,7 +589,7 @@ class ROMParser:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Import FC & CPS1 ROMs into the G&W build")
+    parser = argparse.ArgumentParser(description="Import NES & CPS1 ROMs into the G&W build")
     parser.add_argument("--flash-size", "-s", type=int, default=16 * 1024 * 1024)
     parser.add_argument("--codepage", type=str, default="iso-8859-1")
     parser.add_argument("--off_saveflash", type=int, default=0)

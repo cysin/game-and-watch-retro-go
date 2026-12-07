@@ -17,6 +17,7 @@
 #include "rom_manager.h"
 #include "rg_i18n.h"
 #include "rg_rtc.h"
+#include "gui.h"
 #include "appid.h"
 #include "main_cps1.h"
 #include "cps1.h"
@@ -101,6 +102,7 @@ void update_cheats_cps1(void)
 static cps1_display_mode_t cps1_disp_mode   = CPS1_DISP_FIT_6_5;
 static uint8_t             cps1_dial_mode   = 0; /* 0=GAME/TIME buttons, 1=Auto-Aim */
 static uint8_t             cps1_perf_hud    = 0; /* 0=Off, 1=Show FPS/WFI% */
+static uint8_t             cps1_swap_ab     = 0; /* 0=B:Btn1 A:Btn2 (default), 1=A:Btn1 B:Btn2 */
 static uint8_t             cps1_serv_frames = 0; /* Pulses CPS1_BTN_SERV into QSound Test Menu */
 static int16_t             cps1_auto_angle  = 0;
 
@@ -114,6 +116,8 @@ static void cps1_sync_rom_cfg(void)
     else                rc->flags &= (uint16_t)~ROM_FLAG_DIAL_AUTO;
     if (cps1_perf_hud)  rc->flags |= ROM_FLAG_PERF_HUD;
     else                rc->flags &= (uint16_t)~ROM_FLAG_PERF_HUD;
+    if (cps1_swap_ab)   rc->flags |= ROM_FLAG_SWAP_AB;
+    else                rc->flags &= (uint16_t)~ROM_FLAG_SWAP_AB;
 }
 
 static void cps1_apply_rom_dips(void)
@@ -145,6 +149,11 @@ void cps1_fe_set_dial_mode(uint8_t mode) {
 bool cps1_fe_get_perf_hud(void) { return cps1_perf_hud != 0u; }
 void cps1_fe_set_perf_hud(bool on) {
     cps1_perf_hud = on ? 1u : 0u;
+    cps1_sync_rom_cfg();
+}
+bool cps1_fe_get_swap_ab(void) { return cps1_swap_ab != 0u; }
+void cps1_fe_set_swap_ab(bool swap) {
+    cps1_swap_ab = swap ? 1u : 0u;
     cps1_sync_rom_cfg();
 }
 bool cps1_fe_is_vertical(void) { return cps1_is_vertical() != 0; }
@@ -203,9 +212,16 @@ static void build_cps1_input(const odroid_gamepad_state_t *js, cps1_input_t *out
         if (js->values[ODROID_INPUT_UP])    b |= CPS1_BTN_UP;
     }
 
-    /* Physical A/B (already turbo-pulsed by unified common_emu_input_loop_handle_turbo!) */
-    if (js->values[ODROID_INPUT_A]) b |= CPS1_BTN_1;
-    if (js->values[ODROID_INPUT_B]) b |= CPS1_BTN_2;
+    /* Physical B/A (already turbo-pulsed per physical button by common_emu_input_loop_handle_turbo):
+     *   default (cps1_swap_ab == 0): Left [B] -> Arcade Btn 1 (Action), Right [A] -> Arcade Btn 2 (Jump)
+     *   swapped (cps1_swap_ab != 0): Right [A] -> Arcade Btn 1, Left [B] -> Arcade Btn 2 */
+    if (!cps1_swap_ab) {
+        if (js->values[ODROID_INPUT_B]) b |= CPS1_BTN_1;
+        if (js->values[ODROID_INPUT_A]) b |= CPS1_BTN_2;
+    } else {
+        if (js->values[ODROID_INPUT_A]) b |= CPS1_BTN_1;
+        if (js->values[ODROID_INPUT_B]) b |= CPS1_BTN_2;
+    }
 
     /* Zelda START (X) -> 1P Start, Zelda SELECT (Y) -> Coin */
     if (js->values[ODROID_INPUT_X]) b |= CPS1_BTN_START;
@@ -284,7 +300,7 @@ static void draw_cps1_perf_hud(bool muted)
                  (unsigned)common_emu_dvfs_get_busy_pct(),
                  (unsigned)common_cpumon_get_wfi_pct(), aud);
     }
-    odroid_overlay_draw_text(4, 0, (uint16_t)(strlen(hud) * 8u), hud, C_GW_YELLOW, C_BLACK);
+    odroid_overlay_draw_perf_hud(hud);
 }
 
 static void cps1_repaint_menu_bg(void)
@@ -326,10 +342,12 @@ int app_main_cps1(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
         }
         cps1_dial_mode = (rc->flags & ROM_FLAG_DIAL_AUTO) ? 1u : 0u;
         cps1_perf_hud  = (rc->flags & ROM_FLAG_PERF_HUD)  ? 1u : 0u;
+        cps1_swap_ab   = (rc->flags & ROM_FLAG_SWAP_AB)   ? 1u : 0u;
     } else {
         cps1_disp_mode = (cps1_display_mode_t)def_disp;
         cps1_dial_mode = 0u;
         cps1_perf_hud  = 0u;
+        cps1_swap_ab   = 0u;
     }
     cps1_serv_frames = 0u;
     cps1_auto_angle  = 0;

@@ -1,5 +1,5 @@
 ######################################
-# Build configuration (Game & Watch Zelda — FC + CPS1)
+# Build configuration (Game & Watch Zelda — NES + CPS1)
 ######################################
 DEBUG ?= 1
 OPT ?= -Os

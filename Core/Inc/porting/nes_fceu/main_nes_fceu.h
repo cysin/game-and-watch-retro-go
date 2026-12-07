@@ -21,6 +21,8 @@ uint8_t     nes_fe_get_cpu_oc(void);
 void        nes_fe_set_cpu_oc(uint8_t mode);
 bool        nes_fe_get_perf_hud(void);
 void        nes_fe_set_perf_hud(bool on);
+bool        nes_fe_get_swap_ab(void);
+void        nes_fe_set_swap_ab(bool swap);
 bool        nes_fe_is_mapper85(void);
 void        nes_fe_mark_audio_rate_dirty(void);
 void        nes_fe_reset_game(void);

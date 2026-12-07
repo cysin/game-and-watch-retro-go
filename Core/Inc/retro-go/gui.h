@@ -24,11 +24,19 @@ typedef enum {
 } scroll_mode_t;
 
 typedef struct {
-    //char name[24];
-    uint16_t bg_c;
-    uint16_t main_c;
-    uint16_t sel_c;
-    uint16_t dis_c;
+    const char *name;     /* Theme display name (CP1252 ASCII) */
+    uint16_t bg_c;        /* Main canvas / list background */
+    uint16_t main_c;      /* Top/bottom chrome & header bar background */
+    uint16_t sel_c;       /* Primary accent (active pills, selection bar, borders, clock) */
+    uint16_t dis_c;       /* Muted / disabled / secondary hint text */
+    uint16_t surface_c;   /* Elevated panel / dialog / inactive pill fill */
+    uint16_t alt_c;       /* Subtle alternating list row fill */
+    uint16_t text_c;      /* High-contrast primary foreground text */
+    uint16_t sel_bg_c;    /* Selected row tinted highlight fill */
+    uint16_t sel_fg_c;    /* Selected row crisp foreground text */
+    uint16_t border_c;    /* Subtle 1px panel/card/divider hairline */
+    uint16_t badge_s_c;   /* Status green/mint: [S] save badge & [ON] toggles */
+    uint16_t badge_c_c;   /* Status amber/coral: [C] cheat badge */
 } colors_t;
 
 typedef struct {

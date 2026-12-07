@@ -45,7 +45,7 @@ NES_FCEU_C_SOURCES = \
 Core/Src/porting/nes_fceu/main_nes_fceu.c \
 Core/Src/porting/nes_fceu/nes_memory_stream.c \
 $(NES_BOARD_C_SOURCES) \
-fceumm-go/src/cheat.c \
+Core/Src/porting/nes_fceu/fast_core/cheat.c \
 Core/Src/porting/nes_fceu/fast_core/fceu-cart.c \
 fceumm-go/src/fceu-endian.c \
 fceumm-go/src/fceu-memory.c \

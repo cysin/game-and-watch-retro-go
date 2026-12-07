@@ -7,12 +7,13 @@
 #define ROM_FLAG_CONFIGURED      (1u << 0)  /* Per-ROM video/input overrides initialized */
 #define ROM_FLAG_FAVORITE        (1u << 1)  /* Bookmarked in Favorites ★ */
 #define ROM_FLAG_PERF_HUD        (1u << 2)  /* Perf HUD enabled for this ROM */
-#define ROM_FLAG_OVERSCAN_V      (1u << 3)  /* FC: vertical overscan crop */
-#define ROM_FLAG_OVERSCAN_H      (1u << 4)  /* FC: horizontal overscan crop */
-#define ROM_FLAG_SPRITE_LIMIT    (1u << 5)  /* FC: disable 8-sprite/scanline limit */
-#define ROM_FLAG_AUDIO_ALT       (1u << 6)  /* FC: 48kHz HQ; CPS1: Z80 mute skip OFF */
+#define ROM_FLAG_OVERSCAN_V      (1u << 3)  /* NES: vertical overscan crop */
+#define ROM_FLAG_OVERSCAN_H      (1u << 4)  /* NES: horizontal overscan crop */
+#define ROM_FLAG_SPRITE_LIMIT    (1u << 5)  /* NES: disable 8-sprite/scanline limit */
+#define ROM_FLAG_AUDIO_ALT       (1u << 6)  /* NES: 48kHz HQ; CPS1: Z80 mute skip OFF */
 #define ROM_FLAG_DIAL_AUTO       (1u << 7)  /* CPS1: Forgotten Worlds Auto-Aim */
 #define ROM_FLAG_DIP_CUSTOM      (1u << 8)  /* CPS1: custom DIP A/B/C override active */
+#define ROM_FLAG_SWAP_AB         (1u << 9)  /* Per-ROM alternate A/B button layout */
 
 typedef struct __attribute__((packed)) {
     uint32_t active_cheats;     /* 32-bit live cheat bitmask */
@@ -20,10 +21,10 @@ typedef struct __attribute__((packed)) {
     uint16_t flags;             /* ROM_FLAG_* bitmask */
     uint16_t recent_seq;        /* Monotonic play order (0 = never played) */
     uint8_t  dip[3];            /* CPS1 DIP A/B/C (valid when ROM_FLAG_DIP_CUSTOM set) */
-    uint8_t  video_cfg;         /* FC: [3:0]=pal, [5:4]=scaling, [7:6]=filter; CPS1: [1:0]=disp_mode */
+    uint8_t  video_cfg;         /* NES: [3:0]=pal, [5:4]=scaling, [7:6]=filter; CPS1: [1:0]=disp_mode */
     uint8_t  turbo_cfg;         /* [1:0]=turbo_btns(0..3), [4:2]=turbo_speed(0..4), [6:5]=gt_mode(0..3) */
     uint8_t  power_override;    /* 0=Global, 1=Auto Eco, 2=Max Batt, 3=Perf 280M */
-    uint8_t  fc_oc_mode;        /* FC: 0=Off, 1=2x-Postrender, 2=2x-VBlank */
+    uint8_t  nes_oc_mode;       /* NES: 0=Off, 1=2x-Postrender, 2=2x-VBlank */
     uint8_t  reserved;
 } rom_config_t;
 
@@ -58,12 +59,12 @@ int8_t   odroid_settings_turbo_buttons_get(void);
 void     odroid_settings_turbo_buttons_set(int8_t turbo_buttons);
 uint8_t  odroid_settings_turbo_interval_get(void);
 void     odroid_settings_turbo_interval_set(uint8_t interval);
-uint8_t  odroid_settings_fc_gametime_mode_get(void);
-void     odroid_settings_fc_gametime_mode_set(uint8_t mode);
+uint8_t  odroid_settings_nes_gametime_mode_get(void);
+void     odroid_settings_nes_gametime_mode_set(uint8_t mode);
 uint8_t  odroid_settings_cps1_gametime_mode_get(void);
 void     odroid_settings_cps1_gametime_mode_set(uint8_t mode);
-uint8_t  odroid_settings_fc_audio_rate_get(void);
-void     odroid_settings_fc_audio_rate_set(uint8_t rate);
+uint8_t  odroid_settings_nes_audio_rate_get(void);
+void     odroid_settings_nes_audio_rate_set(uint8_t rate);
 uint8_t  odroid_settings_cps1_z80_mute_skip_get(void);
 void     odroid_settings_cps1_z80_mute_skip_set(uint8_t enable);
 int32_t  odroid_settings_DisplayScaling_get(void);
@@ -79,6 +80,8 @@ uint8_t  odroid_settings_auto_dim_get(void);
 void     odroid_settings_auto_dim_set(uint8_t mode);
 uint8_t  odroid_settings_ingame_sleep_get(void);
 void     odroid_settings_ingame_sleep_set(uint8_t mode);
+bool     odroid_settings_battery_hud_get(void);
+void     odroid_settings_battery_hud_set(bool enable);
 
 /* Per-ROM configuration (v11 CONFIGFLASH) */
 rom_config_t *odroid_settings_rom_get(uint32_t rom_id);

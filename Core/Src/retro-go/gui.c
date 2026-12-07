@@ -27,40 +27,131 @@
 #define BROWSER_ROW_H      17
 #define BROWSER_ROWS_VIS   11 /* 11 * 17 = 187 px inside 196 px middle zone */
 
-#if GNW_TARGET_ZELDA != 0
-#define _2CC(C) (((C >> 0) & 0xF800) | ((C >> 13) & 0x7E0) | ((C >> 3) & 0x1F))
-#else
-#define _2CC(C) (((C >> 8) & 0xF800) | ((C >> 5) & 0x7E0) | ((C >> 3) & 0x1F))
-#endif
-#define _2C_(C) (((C >> 8) & 0xF800) | ((C >> 5) & 0x7E0) | ((C >> 3) & 0x1F))
+/* Standard RGB888 -> RGB565 conversion (no legacy channel swap hacks) */
+#define _2C_(C) ((uint16_t)((((C) >> 8) & 0xF800u) | (((C) >> 5) & 0x07E0u) | (((C) >> 3) & 0x001Fu)))
 
+/* 8 curated high-contrast handheld UI themes (Theme 0: Zelda Emerald & Gold) */
 const colors_t gui_colors[] = {
-    {_2C_(0x000000), _2CC(0x600000), _2C_(0xD08828), _2C_(0x584010)},
-    {_2C_(0x000000), _2CC(0x900000), _2C_(0xD08828), _2C_(0x584010)},
-    {_2C_(0x000000), _2CC(0x300000), _2C_(0xD08828), _2C_(0x584010)},
-    {_2C_(0x000000), _2CC(0x600000), _2C_(0xFFD700), _2C_(0x604008)},
-    {_2C_(0x000000), _2CC(0x900000), _2C_(0xFFD700), _2C_(0x604008)},
-    {_2C_(0x000000), _2CC(0x300000), _2C_(0xFFD700), _2C_(0x604008)},
-    {_2CC(0x100000), _2CC(0x600000), _2C_(0xD08828), _2C_(0x584010)},
-    {_2CC(0x100000), _2CC(0x900000), _2C_(0xD08828), _2C_(0x584010)},
-    {_2CC(0x100000), _2CC(0x600000), _2C_(0xFFD700), _2C_(0x604008)},
-    {_2CC(0x100000), _2CC(0x900000), _2C_(0xFFD700), _2C_(0x604008)},
-    {_2C_(0x000000), _2CC(0x006000), _2C_(0xD08828), _2C_(0x584010)},
-    {_2C_(0x000000), _2CC(0x006000), _2C_(0xFFD700), _2C_(0x604008)},
-    {_2C_(0x32435F), _2C_(0x865F48), _2C_(0xE1DCD9), _2C_(0x8F8681)},
-    {_2C_(0x2F1812), _2C_(0x40686A), _2C_(0xB78338), _2C_(0x915C4C)},
-    {_2C_(0x002C2F), _2C_(0x023459), _2C_(0xB2A59F), _2C_(0x1E646E)},
-    {_2C_(0x5D353E), _2C_(0x804838), _2C_(0xB2D6CE), _2C_(0x024B40)},
-    {_2C_(0x171516), _2C_(0x2B3C1A), _2C_(0xFFE083), _2C_(0xE99A24)},
-    {_2C_(0x3C1832), _2C_(0x92617E), _2C_(0xCC5B3B), _2C_(0x982827)},
-    {_2C_(0x2E1E11), _2C_(0x655C57), _2C_(0xFEF0BF), _2C_(0xF3B749)},
-    {_2C_(0x2C413C), _2C_(0x61271C), _2C_(0xE5D1AC), _2C_(0xEF6E2C)},
-    {_2C_(0x252839), _2C_(0x9AB878), _2C_(0xF2DE99), _2C_(0xE98D24)},
-    {_2C_(0x702020), _2C_(0x867182), _2C_(0xF2D3C1), _2C_(0xD36D3D)},
-    {_2C_(0x32435F), _2C_(0x80341F), _2C_(0xE8C7B6), _2C_(0xEB9772)},
-    {_2C_(0x704020), _2CC(0x801008), _2C_(0xACB320), _2C_(0x786C10)},
-    {_2C_(0x525E76), _2C_(0x85683D), _2C_(0xDFE4DE), _2C_(0x126F80)},
-    {_2C_(0x603010), _2C_(0x6D8DB6), _2C_(0xFFCC71), _2C_(0x9EA2AB)},
+    { /* 0: Zelda Gold — tailored for Zelda G&W emerald shell & gold bezel */
+        .name      = "Zelda Gold",
+        .bg_c      = _2C_(0x0A120E),
+        .main_c    = _2C_(0x153324),
+        .sel_c     = _2C_(0xF5C542),
+        .dis_c     = _2C_(0x7E9A8A),
+        .surface_c = _2C_(0x111E17),
+        .alt_c     = _2C_(0x0E1913),
+        .text_c    = _2C_(0xEEF2EA),
+        .sel_bg_c  = _2C_(0x224B36),
+        .sel_fg_c  = _2C_(0xFFF4CC),
+        .border_c  = _2C_(0x2A5940),
+        .badge_s_c = _2C_(0x4ADE80),
+        .badge_c_c = _2C_(0xFB923C),
+    },
+    { /* 1: NJEMU Blue — classic PSP NJEMU midnight cobalt & slate */
+        .name      = "NJEMU Blue",
+        .bg_c      = _2C_(0x0B101D),
+        .main_c    = _2C_(0x1A2E5A),
+        .sel_c     = _2C_(0x4FC3F7),
+        .dis_c     = _2C_(0x7C8FA8),
+        .surface_c = _2C_(0x121A2E),
+        .alt_c     = _2C_(0x0F1626),
+        .text_c    = _2C_(0xE6EDF7),
+        .sel_bg_c  = _2C_(0x1F3F7A),
+        .sel_fg_c  = _2C_(0xFFFFFF),
+        .border_c  = _2C_(0x32508C),
+        .badge_s_c = _2C_(0x4ADE80),
+        .badge_c_c = _2C_(0xFACC15),
+    },
+    { /* 2: Carbon Dark — modern handheld minimal charcoal & cyan */
+        .name      = "Carbon Dark",
+        .bg_c      = _2C_(0x0D0F12),
+        .main_c    = _2C_(0x1E242C),
+        .sel_c     = _2C_(0x38BDF8),
+        .dis_c     = _2C_(0x838D9B),
+        .surface_c = _2C_(0x161A20),
+        .alt_c     = _2C_(0x12151A),
+        .text_c    = _2C_(0xECEFF4),
+        .sel_bg_c  = _2C_(0x1F3447),
+        .sel_fg_c  = _2C_(0xF8FAFC),
+        .border_c  = _2C_(0x343E4B),
+        .badge_s_c = _2C_(0x34D399),
+        .badge_c_c = _2C_(0xFBBF24),
+    },
+    { /* 3: NES Classic — matte charcoal, deep crimson & gold accents */
+        .name      = "NES Classic",
+        .bg_c      = _2C_(0x111012),
+        .main_c    = _2C_(0x3A1418),
+        .sel_c     = _2C_(0xEF4444),
+        .dis_c     = _2C_(0x9B8F8E),
+        .surface_c = _2C_(0x1C1A1E),
+        .alt_c     = _2C_(0x161518),
+        .text_c    = _2C_(0xF3EFEA),
+        .sel_bg_c  = _2C_(0x4C191E),
+        .sel_fg_c  = _2C_(0xFFF5F5),
+        .border_c  = _2C_(0x6E2B32),
+        .badge_s_c = _2C_(0xF5C542),
+        .badge_c_c = _2C_(0x38BDF8),
+    },
+    { /* 4: Nord Frost — arctic slate & glacier cyan */
+        .name      = "Nord Frost",
+        .bg_c      = _2C_(0x1A1E26),
+        .main_c    = _2C_(0x2E3646),
+        .sel_c     = _2C_(0x88C0D0),
+        .dis_c     = _2C_(0x8894A8),
+        .surface_c = _2C_(0x242A35),
+        .alt_c     = _2C_(0x1F242E),
+        .text_c    = _2C_(0xECEFF4),
+        .sel_bg_c  = _2C_(0x374659),
+        .sel_fg_c  = _2C_(0xFFFFFF),
+        .border_c  = _2C_(0x4C566A),
+        .badge_s_c = _2C_(0xA3BE8C),
+        .badge_c_c = _2C_(0xEBCB8B),
+    },
+    { /* 5: Amber Retro — warm CRT amber on deep obsidian */
+        .name      = "Amber Retro",
+        .bg_c      = _2C_(0x0A0805),
+        .main_c    = _2C_(0x2B1E0C),
+        .sel_c     = _2C_(0xF59E0B),
+        .dis_c     = _2C_(0x9E825E),
+        .surface_c = _2C_(0x16120B),
+        .alt_c     = _2C_(0x110E08),
+        .text_c    = _2C_(0xF5DEC0),
+        .sel_bg_c  = _2C_(0x422C0E),
+        .sel_fg_c  = _2C_(0xFFF3D6),
+        .border_c  = _2C_(0x5C3E18),
+        .badge_s_c = _2C_(0x84CC16),
+        .badge_c_c = _2C_(0xFB7185),
+    },
+    { /* 6: Sakura Dark — deep plum night & blossom pink */
+        .name      = "Sakura Dark",
+        .bg_c      = _2C_(0x140E16),
+        .main_c    = _2C_(0x361D3D),
+        .sel_c     = _2C_(0xF472B6),
+        .dis_c     = _2C_(0xA188A8),
+        .surface_c = _2C_(0x201624),
+        .alt_c     = _2C_(0x1A121D),
+        .text_c    = _2C_(0xF6ECF8),
+        .sel_bg_c  = _2C_(0x4B2352),
+        .sel_fg_c  = _2C_(0xFFF0F7),
+        .border_c  = _2C_(0x63376E),
+        .badge_s_c = _2C_(0x4ADE80),
+        .badge_c_c = _2C_(0xFCD34D),
+    },
+    { /* 7: Forest Olive — classic handheld olive & lime leaf */
+        .name      = "Forest Olive",
+        .bg_c      = _2C_(0x0F1711),
+        .main_c    = _2C_(0x263829),
+        .sel_c     = _2C_(0xA3E635),
+        .dis_c     = _2C_(0x7F9B82),
+        .surface_c = _2C_(0x18241B),
+        .alt_c     = _2C_(0x141E16),
+        .text_c    = _2C_(0xDCEAD8),
+        .sel_bg_c  = _2C_(0x2E4A32),
+        .sel_fg_c  = _2C_(0xF4FCE8),
+        .border_c  = _2C_(0x46664B),
+        .badge_s_c = _2C_(0x34D399),
+        .badge_c_c = _2C_(0xFACC15),
+    },
 };
 
 colors_t *curr_colors = (colors_t *)(&gui_colors[0]);
@@ -222,22 +313,26 @@ void gui_scroll_list(tab_t *tab, scroll_mode_t mode)
     }
 }
 
-/* Format concise XIP hardware & state badges for a ROM row: "* [S] [C] [V] [Q]" */
-static void build_rom_badges(const retro_emulator_file_t *file, char *out, size_t len)
+/* Measure & right-align colored XIP hardware/state badges: "* [S] [C] [V] [Q]" */
+typedef struct {
+    const char *text;
+    uint16_t    color;
+} badge_tok_t;
+
+static int collect_rom_badges(const retro_emulator_file_t *file, badge_tok_t out[5])
 {
-    out[0] = '\0';
-    if (!file) return;
-    size_t p = 0;
+    int n = 0;
+    if (!file) return 0;
 
     if (odroid_settings_rom_is_favorite(file->id)) {
-        p += (size_t)snprintf(out + p, len - p, "*");
+        out[n++] = (badge_tok_t){ "*", curr_colors->sel_c };
     }
     if (emu_file_has_save(file)) {
-        p += (size_t)snprintf(out + p, len - p, "%s[S]", p ? " " : "");
+        out[n++] = (badge_tok_t){ "[S]", curr_colors->badge_s_c };
     }
 #if CHEAT_CODES == 1
     if (file->cheat_count > 0) {
-        p += (size_t)snprintf(out + p, len - p, "%s[C]", p ? " " : "");
+        out[n++] = (badge_tok_t){ "[C]", curr_colors->badge_c_c };
     }
 #endif
     /* Direct XIP CPS1 header flag inspection (<1 us, 0 RAM cost) */
@@ -245,23 +340,40 @@ static void build_rom_badges(const retro_emulator_file_t *file, char *out, size_
         const cps1_xip_header_t *hdr = (const cps1_xip_header_t *)file->address;
         if (hdr->magic == CPS1X_MAGIC) {
             if (hdr->flags & CPS1X_FLAG_VERTICAL) {
-                p += (size_t)snprintf(out + p, len - p, "%s[V]", p ? " " : "");
+                out[n++] = (badge_tok_t){ "[V]", curr_colors->dis_c };
             }
             if (hdr->flags & CPS1X_FLAG_QSOUND) {
-                (void)snprintf(out + p, len - p, "%s[Q]", p ? " " : "");
+                out[n++] = (badge_tok_t){ "[Q]", curr_colors->dis_c };
             }
         }
     }
+    return n;
 }
 
-/* Zone 1: Top 24px Header — interactive system pills [FC n] [CPS1 n] [* n] + Clock + Battery */
+static int draw_rom_badges(int x_right, int y, const badge_tok_t *toks, int count, uint16_t rbg)
+{
+    int cur_x = x_right;
+    for (int i = count - 1; i >= 0; i--) {
+        int tw = i18n_get_text_width(toks[i].text, curr_lang);
+        cur_x -= tw;
+        if (cur_x < 0) cur_x = 0;
+        i18n_draw_text_line((uint16_t)cur_x, (uint16_t)y, (uint16_t)(tw + 2),
+                            toks[i].text, toks[i].color, rbg, 1, curr_lang);
+        if (i > 0) cur_x -= 4;
+    }
+    return x_right - cur_x;
+}
+
+/* Zone 1: Top 24px Header — interactive system pills [NES n] [CPS1 n] [* n] + Clock + Battery */
 void gui_draw_status(tab_t *tab)
 {
     (void)tab;
-    uint16_t main_c = curr_colors->main_c;
-    uint16_t bg_c   = curr_colors->bg_c;
-    uint16_t sel_c  = curr_colors->sel_c;
-    uint16_t dis_c  = curr_colors->dis_c;
+    uint16_t main_c    = curr_colors->main_c;
+    uint16_t bg_c      = curr_colors->bg_c;
+    uint16_t sel_c     = curr_colors->sel_c;
+    uint16_t surface_c = curr_colors->surface_c;
+    uint16_t border_c  = curr_colors->border_c;
+    uint16_t text_c    = curr_colors->text_c;
 
     njemu_ui_fill_rect(0, 0, ODROID_SCREEN_WIDTH, BROWSER_HDR_H, main_c);
     njemu_ui_fill_rect(0, BROWSER_HDR_H - 1, ODROID_SCREEN_WIDTH, 1, sel_c);
@@ -282,9 +394,9 @@ void gui_draw_status(tab_t *tab)
         if (pw < 38) pw = 38;
         if (tx + pw > 236) break;
 
-        uint16_t pbg = active ? sel_c : get_darken_pixel_d(main_c, bg_c, 45);
-        uint16_t pfg = active ? bg_c  : sel_c;
-        uint16_t pbd = active ? sel_c : dis_c;
+        uint16_t pbg = active ? sel_c  : surface_c;
+        uint16_t pfg = active ? bg_c   : text_c;
+        uint16_t pbd = active ? sel_c  : border_c;
         njemu_ui_draw_pill(tx, 3, pw, 18, pbg, pbd, pfg, pill);
         tx += pw + 4;
     }
@@ -299,15 +411,17 @@ void gui_draw_status(tab_t *tab)
 /* Zone 3: Bottom 20px Footer Hint Bar + cursor counter */
 void gui_draw_header(tab_t *tab)
 {
-    uint16_t main_c = curr_colors->main_c;
-    uint16_t sel_c  = curr_colors->sel_c;
+    uint16_t main_c   = curr_colors->main_c;
+    uint16_t sel_c    = curr_colors->sel_c;
+    uint16_t text_c   = curr_colors->text_c;
+    uint16_t border_c = curr_colors->border_c;
     int fy = ODROID_SCREEN_HEIGHT - BROWSER_FTR_H;
 
     njemu_ui_fill_rect(0, fy, ODROID_SCREEN_WIDTH, BROWSER_FTR_H, main_c);
-    njemu_ui_fill_rect(0, fy, ODROID_SCREEN_WIDTH, 1, sel_c);
+    njemu_ui_fill_rect(0, fy, ODROID_SCREEN_WIDTH, 1, border_c);
 
     i18n_draw_text_line(6, fy + 4, 254, "A:Play  B:Opt  SEL/STA:Pg  G:Sys  T:Help",
-                        sel_c, main_c, 1, curr_lang);
+                        text_c, main_c, 1, curr_lang);
 
     if (tab && !tab->is_empty && tab->listbox.length > 0) {
         char pos[24];
@@ -319,13 +433,13 @@ void gui_draw_header(tab_t *tab)
 /* Zone 2: Middle 196px NJEMU 11-Row ROM List + Proportional Scrollbar */
 void gui_draw_list(tab_t *tab)
 {
-    uint16_t bg_c   = curr_colors->bg_c;
-    uint16_t main_c = curr_colors->main_c;
-    uint16_t sel_c  = curr_colors->sel_c;
-    uint16_t dis_c  = curr_colors->dis_c;
-    uint16_t alt_bg = get_darken_pixel_d(main_c, bg_c, 14);
-    /* High-contrast readable text for unselected rows */
-    uint16_t txt_c  = get_shined_pixel(main_c, 55);
+    uint16_t bg_c     = curr_colors->bg_c;
+    uint16_t alt_bg   = curr_colors->alt_c;
+    uint16_t sel_c    = curr_colors->sel_c;
+    uint16_t sel_bg_c = curr_colors->sel_bg_c;
+    uint16_t sel_fg_c = curr_colors->sel_fg_c;
+    uint16_t text_c   = curr_colors->text_c;
+    uint16_t dis_c    = curr_colors->dis_c;
 
     njemu_ui_fill_rect(0, BROWSER_LIST_Y, ODROID_SCREEN_WIDTH, BROWSER_LIST_H, bg_c);
 
@@ -361,30 +475,28 @@ void gui_draw_list(tab_t *tab)
         int idx = top + r;
         int ry  = BROWSER_LIST_Y + 4 + r * BROWSER_ROW_H;
         bool is_sel = (idx == cur);
-        uint16_t rbg = is_sel ? sel_c : ((r & 1) ? alt_bg : bg_c);
-        uint16_t rfg = is_sel ? bg_c  : txt_c;
-        uint16_t bfg = is_sel ? bg_c  : sel_c;
+        uint16_t rbg = is_sel ? sel_bg_c : ((r & 1) ? alt_bg : bg_c);
+        uint16_t rfg = is_sel ? sel_fg_c : text_c;
 
         njemu_ui_fill_rect(2, ry, row_w, BROWSER_ROW_H - 1, rbg);
-
-        const retro_emulator_file_t *file = (const retro_emulator_file_t *)list->items[idx].arg;
-        char badges[28];
-        build_rom_badges(file, badges, sizeof(badges));
-        int bw = badges[0] ? (i18n_get_text_width(badges, curr_lang) + 8) : 0;
-
         if (is_sel) {
-            i18n_draw_text_line(6, ry + 2, 10, ">", bg_c, sel_c, 1, curr_lang);
+            njemu_ui_fill_rect(2, ry, 3, BROWSER_ROW_H - 1, sel_c);
+            i18n_draw_text_line(8, ry + 2, 10, ">", sel_c, rbg, 1, curr_lang);
         }
 
-        int name_x = 16;
-        int name_w = row_w - name_x - bw - 4;
+        const retro_emulator_file_t *file = (const retro_emulator_file_t *)list->items[idx].arg;
+        badge_tok_t toks[5];
+        int n_toks = collect_rom_badges(file, toks);
+        int bw = 0;
+        if (n_toks > 0) {
+            bw = draw_rom_badges(row_w - 2, ry + 2, toks, n_toks, rbg) + 8;
+        }
+
+        int name_x = 18;
+        int name_w = row_w - name_x - bw - 2;
         if (name_w < 32) name_w = 32;
         i18n_draw_text_line((uint16_t)name_x, (uint16_t)(ry + 2), (uint16_t)name_w,
                             list->items[idx].text, rfg, rbg, 1, curr_lang);
-
-        if (badges[0]) {
-            njemu_ui_draw_text_r(row_w - 2, ry + 2, badges, bfg, rbg, true);
-        }
     }
 
     if (total > BROWSER_ROWS_VIS) {

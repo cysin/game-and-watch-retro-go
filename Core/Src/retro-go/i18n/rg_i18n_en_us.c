@@ -14,7 +14,7 @@ const lang_t lang_en_us = {
     .codepage = 1252,
     .s_LangName = "English",
 
-    // FC (FCEUmm) options
+    // NES (FCEUmm) options
     .s_Crop_Vertical_Overscan = "Crop V Overscan",
     .s_Crop_Horizontal_Overscan = "Crop H Overscan",
     .s_Disable_Sprite_Limit = "No Sprite Limit",

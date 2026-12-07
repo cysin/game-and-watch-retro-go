@@ -12,7 +12,7 @@ typedef enum {
 
 typedef struct {
     emu_id_t    id;
-    const char *short_name;   /* "FC", "CPS1" */
+    const char *short_name;   /* "NES", "CPS1" */
     const char *system_name;  /* "Nintendo Entertainment System", "Capcom CPS-1" */
     void (*start)(bool load_state, bool start_paused, uint8_t save_slot);
     void (*apply_cheats)(void);

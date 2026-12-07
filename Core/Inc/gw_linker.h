@@ -44,7 +44,7 @@ extern uint8_t __fbflash_end__;
 // Array declarations avoid GCC __memcpy_chk false dest_size=1 diagnostics
 extern void * __RAM_EMU_START__[];
 
-// FC (FCEUmm) overlay (ITCM zero-wait hot core + AXI RAM_EMU)
+// NES (FCEUmm) overlay (ITCM zero-wait hot core + AXI RAM_EMU)
 extern void * _OVERLAY_NES_FCEU_ITCM_LOAD_START[];
 extern uint8_t _OVERLAY_NES_FCEU_ITCM_SIZE;
 extern void * _OVERLAY_NES_FCEU_LOAD_START[];

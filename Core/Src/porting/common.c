@@ -12,6 +12,7 @@
 #include "odroid_audio.h"
 #include "rg_i18n.h"
 #include "rg_ui_njemu.h"
+#include "gui.h"
 #include "emu_interface.h"
 #include "gw_input.h"
 #include "rom_manager.h"
@@ -834,17 +835,24 @@ void common_ingame_overlay(void) {
     uint8_t turbo_key;
     uint16_t by = INGAME_OVERLAY_BOX_Y;
 
-    uint16_t percentage = odroid_input_read_battery().percentage;
-    if (percentage <= 15) {
-        if ((get_elapsed_time() % 1000) < 300)
-            odroid_overlay_draw_battery(150, 90);
+    if (odroid_settings_battery_hud_get()) {
+        if (common_emu_state.overlay == INGAME_OVERLAY_NONE) {
+            odroid_overlay_draw_battery_hud();
+        }
+    } else {
+        uint16_t percentage = odroid_input_read_battery().percentage;
+        if (percentage <= 15) {
+            if ((get_elapsed_time() % 1000) < 300)
+                odroid_overlay_draw_battery(150, 90);
+        }
     }
 
     if (pause_hint_active) {
-        draw_darken_rectangle(fb, 6, 218, 314, 236);
+        njemu_ui_fill_rect(6, 218, 308, 18, curr_colors->surface_c);
+        njemu_ui_draw_border(6, 218, 308, 18, curr_colors->sel_c);
         i18n_draw_text_line(12, 221, 296,
                             "A:Save  B:Load  U/D:Lit  L/R:Vol  T:Spd",
-                            C_GW_YELLOW, C_BLACK, 1, curr_lang);
+                            curr_colors->sel_fg_c, curr_colors->surface_c, 1, curr_lang);
     }
 
     switch(common_emu_state.overlay)
