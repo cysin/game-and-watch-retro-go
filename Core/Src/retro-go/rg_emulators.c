@@ -15,9 +15,10 @@
 #include "main.h"
 #include "main_nes_fceu.h"
 #include "main_cps1.h"
+#include "main_mvs.h"
 #include "rg_rtc.h"
 
-#define MAX_EMULATORS 2
+#define MAX_EMULATORS 3
 static retro_emulator_t emulators[MAX_EMULATORS];
 static int emulators_count = 0;
 static tab_t *favorites_tab = NULL;
@@ -72,6 +73,29 @@ static bool cps1_has_valid_save(const uint8_t *save_addr, uint32_t save_size)
 }
 #endif
 
+#ifdef ENABLE_EMULATOR_MVS
+static void mvs_driver_start(bool load_state, bool start_paused, uint8_t save_slot)
+{
+    if ((size_t)&_OVERLAY_MVS_ITCM_SIZE > 0) {
+        memcpy(__itcram_end__, &_OVERLAY_MVS_ITCM_LOAD_START, (size_t)&_OVERLAY_MVS_ITCM_SIZE);
+    }
+    memcpy(&__RAM_EMU_START__, &_OVERLAY_MVS_LOAD_START, (size_t)&_OVERLAY_MVS_SIZE);
+    memset(&_OVERLAY_MVS_BSS_START, 0x0, (size_t)&_OVERLAY_MVS_BSS_SIZE);
+    SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_MVS_SIZE);
+    SCB_InvalidateICache();
+    __DSB();
+    __ISB();
+    app_main_mvs(load_state, start_paused, save_slot);
+}
+
+static bool mvs_has_valid_save(const uint8_t *save_addr, uint32_t save_size)
+{
+    if (!save_addr || save_size < 64u) return false;
+    return save_addr[0] == 'M' && save_addr[1] == 'V' &&
+           save_addr[2] == 'S' && save_addr[3] == 'S';
+}
+#endif
+
 static const emu_driver_t emu_drivers[] = {
 #ifdef ENABLE_EMULATOR_NES
     {
@@ -91,6 +115,16 @@ static const emu_driver_t emu_drivers[] = {
         .start          = cps1_driver_start,
         .apply_cheats   = update_cheats_cps1,
         .has_valid_save = cps1_has_valid_save,
+    },
+#endif
+#ifdef ENABLE_EMULATOR_MVS
+    {
+        .id             = EMU_ID_MVS,
+        .short_name     = "MVS",
+        .system_name    = "SNK Neo Geo MVS",
+        .start          = mvs_driver_start,
+        .apply_cheats   = update_cheats_mvs,
+        .has_valid_save = mvs_has_valid_save,
     },
 #endif
 };
@@ -352,10 +386,8 @@ bool emulator_show_file_menu(retro_emulator_file_t *file)
     rg_rtc_format_packed(odroid_settings_rom_save_time_get(file->id), ts, sizeof(ts));
 
     odroid_dialog_choice_t choices[] = {
-        {0, "Resume Game", ts,  1, NULL},
-        {1, "New Game",    "",  1, NULL},
-        ODROID_DIALOG_CHOICE_SEPARATOR,
-        {2, "Delete Save", "",  1, NULL},
+        {0, "Resume State", ts,  1, NULL},
+        {1, "New Game",     "",  1, NULL},
         ODROID_DIALOG_CHOICE_LAST
     };
 
@@ -363,17 +395,11 @@ bool emulator_show_file_menu(retro_emulator_file_t *file)
     if (sel == 0 || sel == 1) {
         gui_save_current_tab();
         emulator_start(file, sel == 0, false, 0);
-    } else if (sel == 2) {
-        if (odroid_overlay_confirm("Delete saved state?", false, &gui_redraw_callback) == 1) {
-            store_erase(file->save_address, file->save_size);
-            odroid_settings_rom_save_time_set(file->id, 0u);
-            odroid_settings_commit();
-        }
     }
     return true;
 }
 
-/* B button: Game Options card (Play, Favorite toggle, Cheats, Delete Save, Info) */
+/* B button: Game Options card (Play, Favorite toggle, Cheats, Delete State, Info) */
 bool emulator_show_file_options(retro_emulator_file_t *file)
 {
     if (!file) return false;
@@ -382,15 +408,17 @@ bool emulator_show_file_options(retro_emulator_file_t *file)
     bool has_save = emu_file_has_save(file);
     bool is_fav   = odroid_settings_rom_is_favorite(file->id);
     char cheat_val[24] = "";
+    char ts[24] = "";
 
     odroid_dialog_choice_t choices[10];
     int idx = 0;
 
     if (has_save) {
-        choices[idx++] = (odroid_dialog_choice_t){ 0, "Resume Game", "", 1, NULL };
-        choices[idx++] = (odroid_dialog_choice_t){ 1, "New Game",    "", 1, NULL };
+        rg_rtc_format_packed(odroid_settings_rom_save_time_get(file->id), ts, sizeof(ts));
+        choices[idx++] = (odroid_dialog_choice_t){ 0, "Resume State", ts, 1, NULL };
+        choices[idx++] = (odroid_dialog_choice_t){ 1, "New Game",     "", 1, NULL };
     } else {
-        choices[idx++] = (odroid_dialog_choice_t){ 1, "Start Game",  "", 1, NULL };
+        choices[idx++] = (odroid_dialog_choice_t){ 1, "Start Game",   "", 1, NULL };
     }
     choices[idx++] = (odroid_dialog_choice_t)ODROID_DIALOG_CHOICE_SEPARATOR;
     choices[idx++] = (odroid_dialog_choice_t){ 3, is_fav ? "Remove Favorite (*)" : "Add Favorite (*)", "", 1, NULL };
@@ -407,7 +435,7 @@ bool emulator_show_file_options(retro_emulator_file_t *file)
     }
 #endif
     if (has_save) {
-        choices[idx++] = (odroid_dialog_choice_t){ 2, "Delete Save", "", 1, NULL };
+        choices[idx++] = (odroid_dialog_choice_t){ 2, "Delete State", "", 1, NULL };
     }
     choices[idx++] = (odroid_dialog_choice_t){ 5, "Game Info", "", 1, NULL };
     choices[idx++] = (odroid_dialog_choice_t)ODROID_DIALOG_CHOICE_LAST;
@@ -460,7 +488,7 @@ void emulator_start(retro_emulator_file_t *file, bool load_state, bool start_pau
 
 void emulators_init(void)
 {
-#if !(defined(ENABLE_EMULATOR_NES) || defined(ENABLE_EMULATOR_CPS1))
+#if !(defined(ENABLE_EMULATOR_NES) || defined(ENABLE_EMULATOR_CPS1) || defined(ENABLE_EMULATOR_MVS))
     add_emulator("Nintendo Entertainment System", "NES", "nes", 16, &pad_nes, &header_nes);
 #endif
 #ifdef ENABLE_EMULATOR_NES
@@ -468,6 +496,9 @@ void emulators_init(void)
 #endif
 #ifdef ENABLE_EMULATOR_CPS1
     add_emulator("Capcom CPS-1", "CPS1", "cps1x", 0, &pad_cps1, &header_cps1);
+#endif
+#ifdef ENABLE_EMULATOR_MVS
+    add_emulator("SNK Neo Geo MVS", "MVS", "mvsx", 0, NULL, NULL);
 #endif
     favorites_tab = gui_add_tab("*", NULL, NULL, NULL, favorites_event_handler);
 }

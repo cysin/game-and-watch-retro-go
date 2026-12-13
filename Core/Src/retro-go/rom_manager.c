@@ -13,11 +13,15 @@ retro_emulator_file_t *ACTIVE_FILE = NULL;
 #include "nes_roms.c"
 #include "nes_bios.c"
 #include "cps1_roms.c"
+#include "neogeo_roms.c"
+#include "neogeo_bios.c"
 
-const rom_system_t *systems[] = {
+const rom_system_t * const systems[] = {
     &nes_system,
     &nes_bios,
     &cps1_system,
+    &neogeo_system,
+    &neogeo_bios,
 };
 
 const rom_manager_t rom_mgr = {

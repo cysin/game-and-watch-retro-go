@@ -21,7 +21,7 @@ typedef struct __attribute__((packed)) {
     uint16_t flags;             /* ROM_FLAG_* bitmask */
     uint16_t recent_seq;        /* Monotonic play order (0 = never played) */
     uint8_t  dip[3];            /* CPS1 DIP A/B/C (valid when ROM_FLAG_DIP_CUSTOM set) */
-    uint8_t  video_cfg;         /* NES: [3:0]=pal, [5:4]=scaling, [7:6]=filter; CPS1: [1:0]=disp_mode */
+    uint8_t  video_cfg;         /* NES: [3:0]=pal,[5:4]=sc,[7:6]=fl; CPS1: [1:0]=disp; MVS: [1:0]=disp,[3:2]=preset */
     uint8_t  turbo_cfg;         /* [1:0]=turbo_btns(0..3), [4:2]=turbo_speed(0..4), [6:5]=gt_mode(0..3) */
     uint8_t  power_override;    /* 0=Global, 1=Auto Eco, 2=Max Batt, 3=Perf 280M */
     uint8_t  nes_oc_mode;       /* NES: 0=Off, 1=2x-Postrender, 2=2x-VBlank */

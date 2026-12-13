@@ -39,7 +39,8 @@ Core/Src/porting/odroid_system.c \
 Core/Src/porting/crc32.c \
 Core/Src/stm32h7xx_hal_msp.c \
 Core/Src/stm32h7xx_it.c \
-Core/Src/system_stm32h7xx.c
+Core/Src/system_stm32h7xx.c \
+cps1_core/cpu/m68k_tcm/c68k_optbl.c
 
 NES_FCEU_C_SOURCES = \
 Core/Src/porting/nes_fceu/main_nes_fceu.c \
@@ -52,7 +53,7 @@ fceumm-go/src/fceu-memory.c \
 Core/Src/porting/nes_fceu/fast_core/fceu-sound.c \
 fceumm-go/src/fceu-state.c \
 Core/Src/porting/nes_fceu/fast_core/fceu.c \
-fceumm-go/src/filter.c \
+Core/Src/porting/nes_fceu/fast_core/filter.c \
 fceumm-go/src/general.c \
 Core/Src/porting/nes_fceu/fast_core/ines.c \
 fceumm-go/src/input.c \
@@ -72,12 +73,20 @@ cps1_core/machine/cps1_eeprom.c \
 cps1_core/machine/cps1_video.c \
 cps1_core/machine/cps1_machine.c
 
+MVS_C_SOURCES = \
+Core/Src/porting/mvs/main_mvs.c \
+mvs_core/sound/ym2610_mono.c \
+mvs_core/machine/mvs_upd4990a.c \
+mvs_core/machine/mvs_video.c \
+mvs_core/machine/mvs_machine.c
+
 C_INCLUDES += \
 -ICore/Inc \
 -ICore/Inc/odroid \
 -ICore/Src/porting/lib \
 -ICore/Src/porting/lib/lzma \
 -Icps1_core \
+-Icps1_core/cpu/m68k_tcm \
 -I.
 
 NES_FCEU_C_INCLUDES += \
@@ -101,12 +110,24 @@ CPS1_C_INCLUDES += \
 -Icps1_core/machine \
 -I.
 
+MVS_C_INCLUDES += \
+-ICore/Inc \
+-ICore/Inc/odroid \
+-ICore/Inc/porting/mvs \
+-ICore/Src/porting/lib \
+-Icps1_core/cpu/m68k_tcm \
+-Icps1_core/cpu/cz80_lean \
+-Imvs_core \
+-Imvs_core/sound \
+-Imvs_core/machine \
+-I.
+
 include Makefile.common
 
 $(BUILD_DIR)/$(TARGET)_extflash.bin: $(BUILD_DIR)/$(TARGET).elf | $(BUILD_DIR)
 	$(V)$(ECHO) [ BIN ] $(notdir $@)
-	$(V)$(BIN) -j ._itcram_hot -j ._ram_exec -j ._extflash -j .overlay_nes_fceu_itcm -j .overlay_nes_fceu -j .overlay_cps1 $< $@
+	$(V)$(BIN) -j ._itcram_hot -j ._ram_exec -j ._extflash -j .overlay_nes_fceu_itcm -j .overlay_nes_fceu -j .overlay_cps1_itcm -j .overlay_cps1 -j .overlay_mvs_itcm -j .overlay_mvs $< $@
 
 $(BUILD_DIR)/$(TARGET)_intflash.bin: $(BUILD_DIR)/$(TARGET).elf | $(BUILD_DIR)
 	$(V)$(ECHO) [ BIN ] $(notdir $@)
-	$(V)$(BIN) -j .isr_vector -j .text -j .rodata -j .ARM.extab -j .ARM -j .preinit_array -j .init_array -j .fini_array -j .data -j .overlay_cps1_itcm $< $@
+	$(V)$(BIN) -j .isr_vector -j .text -j .rodata -j .ARM.extab -j .ARM -j .preinit_array -j .init_array -j .fini_array -j .data $< $@

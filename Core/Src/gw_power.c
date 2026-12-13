@@ -1,5 +1,6 @@
 #include "gw_power.h"
 #include "main.h"
+#include "bq24072.h"
 #include "gw_audio.h"
 #include "gw_flash.h"
 #include "gw_lcd.h"
@@ -24,10 +25,10 @@ static const power_tier_cfg_t power_tiers[POWER_TIER_COUNT] = {
     {  88, 3, PWR_REGULATOR_VOLTAGE_SCALE3, 1,  88, 4, 0, FLASH_LATENCY_3 },
     /* P2: 160 MHz,     VOS2 (~1.1V), VCO 320M, OSPI 80 MHz PLLQ, 4 WS */
     { 160, 2, PWR_REGULATOR_VOLTAGE_SCALE2, 1,  80, 2, 4, FLASH_LATENCY_4 },
-    /* P3: 224 MHz,     VOS1 (~1.2V), VCO 448M, OSPI 89.6 MHz,    5 WS */
-    { 224, 1, PWR_REGULATOR_VOLTAGE_SCALE1, 1, 112, 2, 5, FLASH_LATENCY_5 },
-    /* P4: 280 MHz,     VOS0 (~1.3V), VCO 560M, OSPI 93.33 MHz,   6 WS */
-    { 280, 0, PWR_REGULATOR_VOLTAGE_SCALE0, 1, 140, 2, 6, FLASH_LATENCY_6 },
+    /* P3: 224 MHz,     VOS1 (~1.2V), VCO 448M, OSPI 74.67 MHz,   5 WS (<=84 MHz MX25U51245G dummy=6 spec) */
+    { 224, 1, PWR_REGULATOR_VOLTAGE_SCALE1, 1, 112, 2, 6, FLASH_LATENCY_5 },
+    /* P4: 280 MHz,     VOS0 (~1.3V), VCO 560M, OSPI 80.00 MHz,   6 WS (<=84 MHz MX25U51245G dummy=6 spec) */
+    { 280, 0, PWR_REGULATOR_VOLTAGE_SCALE0, 1, 140, 2, 7, FLASH_LATENCY_6 },
 };
 
 static power_tier_t current_power_tier = POWER_TIER_P4_280M;
@@ -66,6 +67,7 @@ void power_set_tier(power_tier_t tier)
     RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
     RCC_PeriphCLKInitTypeDef PeriphClkInitStruct = {0};
 
+    bq24072_set_inhibit(true);
     wdog_refresh();
     OSPI_DisableMemoryMappedMode();
 
@@ -150,6 +152,7 @@ void power_set_tier(power_tier_t tier)
     }
 
     OSPI_EnableMemoryMappedMode();
+    bq24072_set_inhibit(false);
     wdog_refresh();
 }
 
@@ -208,10 +211,14 @@ void GW_EnterDeepSleep(void)
     lcd_backlight_off();
     boot_magic_set(BOOT_MAGIC_STANDBY);
 
-    /* Delay 500 ms to allow debugger attach if stuck in suspend-loop */
+    /* Delay 500 ms at low-power P0 in __WFI to allow debugger attach if stuck in suspend-loop */
+    power_set_tier(POWER_TIER_P0_64M);
     for (int i = 0; i < 10; i++) {
         wdog_refresh();
-        HAL_Delay(50);
+        uint32_t t0 = HAL_GetTick();
+        while ((HAL_GetTick() - t0) < 50u) {
+            __WFI();
+        }
     }
 
     lcd_deinit(&hspi2);

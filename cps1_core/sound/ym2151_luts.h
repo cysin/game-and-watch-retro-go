@@ -2,11 +2,8 @@
 #ifndef YM2151_LUTS_H
 #define YM2151_LUTS_H
 #include <stdint.h>
-#ifdef TARGET_GNW
-#define SND_FLASH_LUT __attribute__((section(".extflash_emu_data")))
-#else
+/* Keep YM2151 + OKIM6295 LUTs (~8.4 KB) in fast AXI SRAM .overlay_cps1 (zero OSPI audio stalls!) */
 #define SND_FLASH_LUT
-#endif
 
 /* 256-entry half-octave attenuation base (bit-exact match to 6656-entry ym2151_tl_tab, saves 12.5 KB!) */
 static const uint16_t SND_FLASH_LUT ym2151_tl_base[256] = {

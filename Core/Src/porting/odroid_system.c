@@ -62,18 +62,20 @@ bool odroid_system_emu_load_state(int slot)
 
 bool odroid_system_emu_save_state(int slot)
 {
+    (void)slot;
     if (currentApp.saveState != NULL) {
-#if OFF_SAVESTATE==1
-        if (slot == 0) {
-#endif
-            (*currentApp.saveState)("0");
-#if OFF_SAVESTATE==1
-        } else {
-            (*currentApp.saveState)("1");
-        }
-#endif
+        return (*currentApp.saveState)("0");
     }
-    return true;
+    return false;
+};
+
+bool odroid_system_emu_save_state_deferred(int slot)
+{
+    (void)slot;
+    if (currentApp.saveState != NULL) {
+        return (*currentApp.saveState)("0_defer");
+    }
+    return false;
 };
 
 IRAM_ATTR void odroid_system_tick(uint skippedFrame, uint fullFrame, uint busyTime)
@@ -133,17 +135,34 @@ void odroid_system_set_sleep_hook(sleep_hook_t callback)
     sleep_hook = callback;
 }
 
-void odroid_system_sleep(void)
+static void odroid_system_sleep_common(retro_emulator_file_t *startup_file)
 {
     if (sleep_hook != NULL)
     {
         sleep_hook();
     }
-    odroid_settings_StartupFile_set(ACTIVE_FILE);
+    odroid_settings_StartupFile_set(startup_file);
 
-    // odroid_settings_commit();
-    gui_save_current_tab();
+    /* Only persist browser tab/cursor when sleeping from browser; in-game wake skips retro_loop() */
+    if (ACTIVE_FILE == NULL) {
+        gui_save_current_tab();
+    } else {
+        odroid_settings_commit();
+    }
+
+    /* Drop CPU to P0 64 MHz (VOS3, PLL1 OFF) before sleep logo fade & deep-sleep delay */
+    power_set_tier(POWER_TIER_P0_64M);
     app_sleep_logo();
 
     GW_EnterDeepSleep();
+}
+
+void odroid_system_sleep(void)
+{
+    odroid_system_sleep_common(ACTIVE_FILE);
+}
+
+void odroid_system_sleep_no_resume(void)
+{
+    odroid_system_sleep_common(NULL);
 }

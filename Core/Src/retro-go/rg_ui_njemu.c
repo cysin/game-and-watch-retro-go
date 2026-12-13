@@ -15,6 +15,7 @@
 #include "main.h"
 #include "main_nes_fceu.h"
 #include "main_cps1.h"
+#include "main_mvs.h"
 #include "odroid_system.h"
 #include "odroid_audio.h"
 #include "odroid_display.h"
@@ -197,13 +198,13 @@ int njemu_input_poll(njemu_input_t *in, odroid_gamepad_state_t *js_out)
  * Contextual NJEMU Help Overlay (Triggered by TIME Button)
  * ========================================================================== */
 
-void njemu_show_help_overlay(bool in_game, bool is_cps1, void_callback_t repaint)
+void njemu_show_help_overlay(bool in_game, emu_id_t emu_id, void_callback_t repaint)
 {
     static const char * const browser_help[][2] = {
         { "D-Pad U/D",   "Move selection (accelerating)" },
         { "SEL / STA",   "Page Up / Page Down (11 rows)" },
-        { "D-Pad L/R",   "Switch system tab (NES/CPS1/*)" },
-        { "A Button",    "Launch / Resume saved game" },
+        { "D-Pad L/R",   "Switch tab (NES/CPS1/MVS/*)" },
+        { "A Button",    "Launch / Resume saved state" },
         { "B Button",    "Game options & Favorite (*)" },
         { "GAME",        "System Settings & Clock" },
         { "PAUSE/SET",   "Quick-Resume last played game" },
@@ -216,11 +217,11 @@ void njemu_show_help_overlay(bool in_game, bool is_cps1, void_callback_t repaint
         { "A / B",       "NES A / B (+ per-game Turbo)" },
         { "GAME / TIME", "Turbo-A / Turbo-B (or Start/Sel)" },
         { "PAUSE tap",   "Open / Close this Pause Menu" },
-        { "PAUSE + A/B", "Quick Save / Quick Load state" },
+        { "PAUSE + A/B", "Save & Continue / Load State" },
         { "PAUSE + U/D", "Adjust Brightness" },
         { "PAUSE + L/R", "Adjust Volume (0 = Mute/Eco)" },
         { "PAUSE + TIME","Toggle Fast-Forward speedup" },
-        { "PAUSE + PWR", "Sleep without saving" },
+        { "POWER / P+P", "Save & Sleep / Sleep (No Save)" },
     };
 
     static const char * const cps1_help[][2] = {
@@ -228,23 +229,49 @@ void njemu_show_help_overlay(bool in_game, bool is_cps1, void_callback_t repaint
         { "B / A",       "Arcade Btn 1 / Btn 2 (swappable)" },
         { "GAME / TIME", "Auto(B3/AB) & Turbo-Btn1 (or Dial)" },
         { "PAUSE tap",   "Open / Close this Pause Menu" },
-        { "PAUSE + A/B", "Quick Save / Quick Load state" },
+        { "PAUSE + A/B", "Save & Continue / Load State" },
         { "PAUSE + U/D", "Adjust Brightness" },
         { "PAUSE + L/R", "Adjust Volume (0 = Mute/Eco)" },
         { "PAUSE + TIME","Toggle Fast-Forward speedup" },
-        { "QSound CFG",  "Service Menu edits 93C46 EEPROM" },
+        { "POWER / P+P", "Save & Sleep / Sleep (No Save)" },
     };
 
-    const char * const (*rows)[2] = !in_game ? browser_help : (is_cps1 ? cps1_help : nes_help);
+    static const char * const mvs_help[][2] = {
+        { "B / A",       "MVS A / B (swappable in INPUT)" },
+        { "SEL / STA",   "MVS C / MVS D (fixed all games)" },
+        { "GAME / TIME", "1P Start / Insert Coin" },
+        { "PAUSE tap",   "Open / Close this Pause Menu" },
+        { "PAUSE + A/B", "Save & Continue / Load State" },
+        { "PAUSE + U/D", "Adjust Brightness" },
+        { "PAUSE + L/R", "Adjust Volume (0 = Zero-Decode)" },
+        { "PAUSE + TIME","Toggle Fast-Forward speedup" },
+        { "POWER / P+P", "Save & Sleep / Sleep (No Save)" },
+    };
+
+    const char * const (*rows)[2] = !in_game ? browser_help
+                                             : (emu_id == EMU_ID_MVS ? mvs_help
+                                                : (emu_id == EMU_ID_CPS1 ? cps1_help : nes_help));
     int row_count = 9;
     const char *title = !in_game ? "Browser Controls (Zelda G&W)"
-                                 : (is_cps1 ? "CPS-1 Controls & Shortcuts" : "NES Controls & Shortcuts");
+                                 : (emu_id == EMU_ID_MVS ? "Neo Geo MVS Controls & Keys"
+                                    : (emu_id == EMU_ID_CPS1 ? "CPS-1 Controls & Shortcuts"
+                                                             : "NES Controls & Shortcuts"));
+
+    power_tier_t prev_tier = power_get_tier();
+    power_set_tier(POWER_TIER_P0_64M);
 
     njemu_input_t in;
     njemu_input_init(&in, true);
     bool dirty = true;
+    uint32_t idle_start_s = uptime_get();
 
     while (1) {
+        if (!in_game) {
+            uint16_t menu_to = odroid_settings_MainMenuTimeoutS_get();
+            if (menu_to != 0 && (uptime_get() - idle_start_s) > menu_to) {
+                odroid_system_sleep();
+            }
+        }
         if (dirty) {
             wdog_refresh();
             lcd_sleep_while_swap_pending();
@@ -288,7 +315,16 @@ void njemu_show_help_overlay(bool in_game, bool is_cps1, void_callback_t repaint
             lcd_wait_for_vblank();
         }
 
-        int k = njemu_input_poll(&in, NULL);
+        odroid_gamepad_state_t js_help;
+        int k = njemu_input_poll(&in, &js_help);
+        if (js_help.bitmask != 0) {
+            idle_start_s = uptime_get();
+        }
+        if (common_power_check_idle(js_help.bitmask != 0, in_game)) {
+            njemu_input_init(&in, true);
+            dirty = true;
+            continue;
+        }
         if (k == GW_BTN_A || k == GW_BTN_B || k == GW_BTN_TIME || k == GW_BTN_PAUSE) {
             break;
         }
@@ -302,15 +338,15 @@ void njemu_show_help_overlay(bool in_game, bool is_cps1, void_callback_t repaint
         wdog_refresh();
         lcd_wait_for_vblank();
     }
+    power_set_tier(prev_tier);
 }
 
 /* ============================================================================
- * NJEMU Flat Multi-Tab In-Game Pause Menu
+ * NJEMU Flat Multi-Tab In-Game Pause Menu (Unified State, 4 Core Tabs)
  * ========================================================================== */
 
 typedef enum {
     PTAB_GAME = 0,
-    PTAB_STATE,
     PTAB_INPUT,
     PTAB_CFG,
     PTAB_DIP,
@@ -344,16 +380,17 @@ static uint8_t count_active_cheats_local(const retro_emulator_file_t *file)
     return cnt;
 }
 
-static int tab_item_count(pause_tab_id_t tab, bool is_cps1)
+static int tab_item_count(pause_tab_id_t tab, emu_id_t emu_id)
 {
     switch (tab) {
-    case PTAB_GAME:  return 9;
-    case PTAB_STATE: return 4;
+    case PTAB_GAME:  return 11;
     case PTAB_INPUT:
-        if (is_cps1 && cps1_fe_is_dial()) return 7;
+        if (emu_id == EMU_ID_MVS) return 5;
+        if (emu_id == EMU_ID_CPS1 && cps1_fe_is_dial()) return 7;
         return 6;
     case PTAB_CFG:
-        if (is_cps1) return cps1_fe_is_qsound() ? 6 : 5;
+        if (emu_id == EMU_ID_MVS)  return 6;
+        if (emu_id == EMU_ID_CPS1) return cps1_fe_is_qsound() ? 6 : 5;
         return 11;
     case PTAB_DIP:   return 5; /* DIP A, DIP B, DIP C, Reset Defaults, Apply & Reset */
     case PTAB_CHT: {
@@ -367,9 +404,21 @@ static int tab_item_count(pause_tab_id_t tab, bool is_cps1)
 
 static bool tab_item_enabled(pause_tab_id_t tab, int idx, bool has_save)
 {
-    if (tab == PTAB_GAME && idx == 5) return has_save; /* Quick Load */
-    if (tab == PTAB_STATE && (idx == 1 || idx == 2)) return has_save; /* Load / Delete */
+    if (tab == PTAB_GAME && (idx == 2 || idx == 9)) return has_save; /* Load State / Delete State */
     return true;
+}
+
+static void format_short_rtc(uint32_t packed, char *out, size_t len)
+{
+    if (packed == 0u) {
+        snprintf(out, len, "Saved");
+        return;
+    }
+    unsigned mon = (packed >> 22) & 0x0Fu;
+    unsigned day = (packed >> 17) & 0x1Fu;
+    unsigned hr  = (packed >> 12) & 0x1Fu;
+    unsigned min = (packed >> 6)  & 0x3Fu;
+    snprintf(out, len, "%02u-%02u %02u:%02u", mon, day, hr, min);
 }
 
 static void format_dip_bits(uint8_t val, int sel_bit, char *out, size_t len)
@@ -397,6 +446,7 @@ int njemu_pause_menu(void_callback_t repaint)
 
     emu_id_t emu_id = emu_id_for_file(ACTIVE_FILE);
     bool is_cps1    = (emu_id == EMU_ID_CPS1);
+    bool is_mvs     = (emu_id == EMU_ID_MVS);
     bool is_qsound  = is_cps1 ? cps1_fe_is_qsound() : false;
     bool has_save   = emu_file_has_save(ACTIVE_FILE);
 
@@ -404,11 +454,10 @@ int njemu_pause_menu(void_callback_t repaint)
     audio_set_menu_pause(true);
     power_set_tier(POWER_TIER_P0_64M);
 
-    /* Build active tab list dynamically (only relevant tabs!) */
+    /* Build active tab list dynamically (4 core tabs: GAME | INPUT | CFG | CHT, + conditional DIP) */
     pause_tab_desc_t tabs[PTAB_MAX];
     int tab_count = 0;
     tabs[tab_count++] = (pause_tab_desc_t){ PTAB_GAME,  "GAME"  };
-    tabs[tab_count++] = (pause_tab_desc_t){ PTAB_STATE, "STATE" };
     tabs[tab_count++] = (pause_tab_desc_t){ PTAB_INPUT, "INPUT" };
     tabs[tab_count++] = (pause_tab_desc_t){ PTAB_CFG,   "CFG"   };
     if (is_cps1 && !is_qsound) {
@@ -429,7 +478,8 @@ int njemu_pause_menu(void_callback_t repaint)
     bool cfg_dirty = false;
     char toast[40] = { 0 };
     uint32_t toast_until_ms = 0;
-    int exit_action = 0; /* 0=resume, 1=return browser, 2=sleep */
+    int exit_action = 0; /* 0=resume, 1=exit no save, 2=save & sleep, 3=save & exit */
+    uint8_t bg_redraws = 2; /* Bake darkened game BG into both LTDC double buffers once */
 
     njemu_input_t in;
     njemu_input_init(&in, true);
@@ -449,16 +499,21 @@ int njemu_pause_menu(void_callback_t repaint)
         }
 
         pause_tab_id_t tid = tabs[cur_tab].id;
-        int n_items = tab_item_count(tid, is_cps1);
+        if ((unsigned)tid >= PTAB_MAX) tid = PTAB_GAME;
+        int n_items = tab_item_count(tid, emu_id);
         int *cur_sel = &saved_cursor[tid];
         if (*cur_sel < 0) *cur_sel = 0;
         if (*cur_sel >= n_items) *cur_sel = n_items - 1;
+        if (!tab_item_enabled(tid, *cur_sel, has_save)) *cur_sel = 0;
 
         if (dirty) {
             wdog_refresh();
             lcd_sleep_while_swap_pending();
-            if (repaint) repaint();
-            njemu_ui_darken_rect(0, 0, GW_LCD_WIDTH, GW_LCD_HEIGHT);
+            if (bg_redraws > 0) {
+                if (repaint) repaint();
+                njemu_ui_darken_rect(0, 0, GW_LCD_WIDTH, GW_LCD_HEIGHT);
+                bg_redraws--;
+            }
 
             uint16_t bg_c      = curr_colors->bg_c;
             uint16_t main_c    = curr_colors->main_c;
@@ -477,7 +532,7 @@ int njemu_pause_menu(void_callback_t repaint)
             char tel[48];
             int fps_i = (stats.totalFPS > 0.5f) ? (int)(stats.totalFPS + 0.5f) : 60;
             snprintf(tel, sizeof(tel), "%s %uM V%u %df W:%u%%",
-                     is_cps1 ? "CPS1" : "NES",
+                     is_mvs ? "MVS" : (is_cps1 ? "CPS1" : "NES"),
                      (unsigned)emu_mhz, (unsigned)emu_vos, fps_i, (unsigned)emu_wfi);
             i18n_draw_text_line(5, 3, 210, tel, sel_c, main_c, 1, curr_lang);
             odroid_overlay_draw_clock_battery(GW_LCD_WIDTH - 5, 0);
@@ -511,22 +566,23 @@ int njemu_pause_menu(void_callback_t repaint)
             int list_y = py + 20;
             int list_h = ph - 40;
             char sub[56];
-            if (tid == PTAB_STATE) {
-                if (has_save) {
-                    char ts[24];
-                    rg_rtc_format_packed(odroid_settings_rom_save_time_get(ACTIVE_FILE->id), ts, sizeof(ts));
-                    snprintf(sub, sizeof(sub), "Slot 0: %s", ts);
-                } else {
-                    snprintf(sub, sizeof(sub), "Slot 0: Empty (no savestate)");
-                }
-            } else if (tid == PTAB_DIP) {
+            if (tid == PTAB_DIP) {
                 snprintf(sub, sizeof(sub), "DIP Switches (L/R:bit  A:toggle)%s", dip_dirty ? " *" : "");
             } else {
-                snprintf(sub, sizeof(sub), "%.44s", ACTIVE_FILE ? ACTIVE_FILE->name : "");
+                snprintf(sub, sizeof(sub), "%.34s", ACTIVE_FILE ? ACTIVE_FILE->name : "");
             }
             njemu_ui_fill_rect(px + 1, py + 1, pw - 2, 17, main_c);
             njemu_ui_fill_rect(px + 1, py + 18, pw - 2, 1, border_c);
             i18n_draw_text_line(px + 6, py + 3, pw - 12, sub, sel_c, main_c, 1, curr_lang);
+            if (tid == PTAB_GAME && ACTIVE_FILE) {
+                char st_tag[20];
+                if (has_save) {
+                    format_short_rtc(odroid_settings_rom_save_time_get(ACTIVE_FILE->id), st_tag, sizeof(st_tag));
+                } else {
+                    strcpy(st_tag, "No State");
+                }
+                njemu_ui_draw_text_r(px + pw - 6, py + 3, st_tag, has_save ? badge_s_c : dis_c, main_c, true);
+            }
 
             /* Visible scrolling list */
             const int row_h = 18;
@@ -559,86 +615,127 @@ int njemu_pause_menu(void_callback_t repaint)
                 if (tid == PTAB_GAME) {
                     switch (i) {
                     case 0: strcpy(label, "Resume Game"); break;
-                    case 1:
+                    case 1: strcpy(label, "Save & Continue"); strcpy(val, has_save ? "Update" : "New"); break;
+                    case 2:
+                        strcpy(label, "Load State");
+                        if (has_save && ACTIVE_FILE) {
+                            format_short_rtc(odroid_settings_rom_save_time_get(ACTIVE_FILE->id), val, sizeof(val));
+                        } else {
+                            strcpy(val, "Empty");
+                        }
+                        break;
+                    case 3: strcpy(label, "Save & Sleep"); break;
+                    case 4: strcpy(label, "Save & Exit"); break;
+                    case 5:
                         strcpy(label, "Brightness");
                         bar_val = odroid_display_get_backlight();
                         bar_max = ODROID_BACKLIGHT_LEVEL_COUNT - 1;
                         snprintf(val, sizeof(val), "%d", bar_val + 1);
                         break;
-                    case 2:
+                    case 6:
                         strcpy(label, "Volume");
                         bar_val = odroid_audio_volume_get();
                         bar_max = ODROID_AUDIO_VOLUME_MAX;
                         if (bar_val == 0) strcpy(val, "MUTE");
                         else snprintf(val, sizeof(val), "%d", bar_val);
                         break;
-                    case 3: {
+                    case 7: {
                         strcpy(label, "Speed");
                         int si = app->speedupEnabled - 1;
                         if (si < 0 || si > 6) si = 2;
                         snprintf(val, sizeof(val), "< %s >", speed_lbl[si]);
                         break;
                     }
-                    case 4: strcpy(label, "Quick Save"); strcpy(val, has_save ? "Overwrite" : "Slot 0"); break;
-                    case 5: strcpy(label, "Quick Load"); strcpy(val, has_save ? "Slot 0" : "Empty"); break;
-                    case 6: strcpy(label, "Reset Game"); break;
-                    case 7: strcpy(label, "Save & Deep Sleep"); break;
-                    case 8: strcpy(label, "Return to Browser"); break;
-                    }
-                } else if (tid == PTAB_STATE) {
-                    switch (i) {
-                    case 0: strcpy(label, "Save to Slot 0"); strcpy(val, has_save ? "Overwrite" : "New"); break;
-                    case 1: strcpy(label, "Load from Slot 0"); strcpy(val, has_save ? "Ready" : "Empty"); break;
-                    case 2: strcpy(label, "Delete Slot 0"); strcpy(val, has_save ? "Erase" : "---"); break;
-                    case 3: strcpy(label, "Save & Return to Browser"); break;
+                    case 8:  strcpy(label, "Reset Game"); break;
+                    case 9:  strcpy(label, "Delete State"); strcpy(val, has_save ? "Erase" : "---"); break;
+                    case 10: strcpy(label, "Exit (No Save)"); break;
                     }
                 } else if (tid == PTAB_INPUT) {
                     uint8_t tb = (uint8_t)odroid_settings_turbo_buttons_get();
                     uint8_t sp = odroid_settings_turbo_interval_get();
-                    switch (i) {
-                    case 0:
-                        strcpy(label, "Button Layout");
-                        if (is_cps1) {
-                            strcpy(val, cps1_fe_get_swap_ab() ? "< A:Btn1 B:Btn2 >" : "< B:Btn1 A:Btn2 >");
-                        } else {
-                            strcpy(val, nes_fe_get_swap_ab() ? "< A/B Swapped >" : "< B/A Normal >");
+                    if (is_mvs) {
+                        switch (i) {
+                        case 0: strcpy(label, "Swap B / A");        strcpy(val, mvs_fe_get_swap_ab() ? "< A:MVS-A B:B >" : "< B:MVS-A A:B >"); break;
+                        case 1: strcpy(label, "Turbo A");           strcpy(val, (tb & 1u) ? "< ON >" : "< Off >"); break;
+                        case 2: strcpy(label, "Turbo B");           strcpy(val, (tb & 2u) ? "< ON >" : "< Off >"); break;
+                        case 3: strcpy(label, "Turbo Speed");       snprintf(val, sizeof(val), "< %s >", turbo_spd_lbl[sp]); break;
+                        case 4: strcpy(label, "Disable All Turbo"); strcpy(val, tb ? "Clear" : "All Off"); break;
                         }
-                        break;
-                    case 1: strcpy(label, "Turbo A"); strcpy(val, (tb & 1u) ? "< ON >" : "< Off >"); break;
-                    case 2: strcpy(label, "Turbo B"); strcpy(val, (tb & 2u) ? "< ON >" : "< Off >"); break;
-                    case 3: strcpy(label, "Turbo Speed"); snprintf(val, sizeof(val), "< %s >", turbo_spd_lbl[sp]); break;
-                    case 4:
-                        strcpy(label, "GAME / TIME");
-                        if (is_cps1) {
-                            static const char * const cgt[4] = { "Auto+T1", "AB+T1", "B3+T1", "Turbo 1/2" };
-                            snprintf(val, sizeof(val), "< %s >", cgt[odroid_settings_cps1_gametime_mode_get()]);
-                        } else {
-                            snprintf(val, sizeof(val), "< %s >",
-                                     odroid_settings_nes_gametime_mode_get() ? "Turbo A/B" : "Start/Sel");
-                        }
-                        break;
-                    case 5:
-                        if (is_cps1 && cps1_fe_is_dial()) {
-                            strcpy(label, "Rotary Dial");
-                            snprintf(val, sizeof(val), "< %s >", cps1_fe_get_dial_mode() ? "Auto-Aim" : "GAME/TIME");
-                        } else {
+                    } else {
+                        switch (i) {
+                        case 0:
+                            strcpy(label, "Button Layout");
+                            if (is_cps1) {
+                                strcpy(val, cps1_fe_get_swap_ab() ? "< A:Btn1 B:Btn2 >" : "< B:Btn1 A:Btn2 >");
+                            } else {
+                                strcpy(val, nes_fe_get_swap_ab() ? "< A/B Swapped >" : "< B/A Normal >");
+                            }
+                            break;
+                        case 1: strcpy(label, "Turbo A"); strcpy(val, (tb & 1u) ? "< ON >" : "< Off >"); break;
+                        case 2: strcpy(label, "Turbo B"); strcpy(val, (tb & 2u) ? "< ON >" : "< Off >"); break;
+                        case 3: strcpy(label, "Turbo Speed"); snprintf(val, sizeof(val), "< %s >", turbo_spd_lbl[sp]); break;
+                        case 4:
+                            strcpy(label, "GAME / TIME");
+                            if (is_cps1) {
+                                static const char * const cgt[4] = { "Auto+T1", "AB+T1", "B3+T1", "Turbo 1/2" };
+                                snprintf(val, sizeof(val), "< %s >", cgt[odroid_settings_cps1_gametime_mode_get()]);
+                            } else {
+                                snprintf(val, sizeof(val), "< %s >",
+                                         odroid_settings_nes_gametime_mode_get() ? "Turbo A/B" : "Start/Sel");
+                            }
+                            break;
+                        case 5:
+                            if (is_cps1 && cps1_fe_is_dial()) {
+                                strcpy(label, "Rotary Dial");
+                                snprintf(val, sizeof(val), "< %s >", cps1_fe_get_dial_mode() ? "Auto-Aim" : "GAME/TIME");
+                            } else {
+                                strcpy(label, "Disable All Turbo");
+                                strcpy(val, tb ? "Clear" : "All Off");
+                            }
+                            break;
+                        case 6:
                             strcpy(label, "Disable All Turbo");
                             strcpy(val, tb ? "Clear" : "All Off");
+                            break;
                         }
-                        break;
-                    case 6:
-                        strcpy(label, "Disable All Turbo");
-                        strcpy(val, tb ? "Clear" : "All Off");
-                        break;
                     }
                 } else if (tid == PTAB_CFG) {
-                    if (is_cps1) {
+                    if (is_mvs) {
+                        switch (i) {
+                        case 0:
+                            strcpy(label, "Display Mode");
+                            snprintf(val, sizeof(val), "< %s >",
+                                     mvs_fe_get_disp_mode() ? "320x224 Full" : "304x224 Crop");
+                            break;
+                        case 1:
+                            strcpy(label, "Power Mode");
+                            snprintf(val, sizeof(val), "< %s >",
+                                     power_ov_lbl[odroid_settings_rom_power_override_get(ACTIVE_FILE->id)]);
+                            break;
+                        case 2:
+                            strcpy(label, "Battery HUD");
+                            snprintf(val, sizeof(val), "< %s >", odroid_settings_battery_hud_get() ? "On" : "Off");
+                            break;
+                        case 3:
+                            strcpy(label, "Perf HUD");
+                            snprintf(val, sizeof(val), "< %s >", mvs_fe_get_perf_hud() ? "On" : "Off");
+                            break;
+                        case 4:
+                            strcpy(label, "UniBIOS In-Game Menu");
+                            strcpy(val, "A+B+C+Sta");
+                            break;
+                        case 5:
+                            strcpy(label, "MVS Hardware Test");
+                            strcpy(val, "Cabinet");
+                            break;
+                        }
+                    } else if (is_cps1) {
                         switch (i) {
                         case 0:
                             strcpy(label, "Display Mode");
                             if (cps1_fe_is_vertical()) {
                                 snprintf(val, sizeof(val), "< %s >",
-                                         (cps1_fe_get_disp_mode() == 2) ? "TATE 90" : "YOKO");
+                                         (cps1_fe_get_disp_mode() == 2) ? "YOKO 90" : "TATE");
                             } else {
                                 snprintf(val, sizeof(val), "< %s >",
                                          (cps1_fe_get_disp_mode() == 0) ? "Fit 6:5" : "Crop 1:1");
@@ -755,7 +852,11 @@ int njemu_pause_menu(void_callback_t repaint)
             const char *hint = toast[0] ? toast : "";
             if (!hint[0]) {
                 if (tid == PTAB_INPUT) {
-                    if (is_cps1) {
+                    if (is_mvs) {
+                        hint = mvs_fe_get_swap_ab()
+                               ? "A:A  B:B  SEL:C  STA:D  GAME:1P  TIME:Coin"
+                               : "B:A  A:B  SEL:C  STA:D  GAME:1P  TIME:Coin";
+                    } else if (is_cps1) {
                         uint8_t gt = odroid_settings_cps1_gametime_mode_get();
                         if (is_cps1 && cps1_fe_is_dial() && cps1_fe_get_dial_mode() == 0)
                             hint = "Dial: GAME=CW  TIME=CCW";
@@ -815,8 +916,9 @@ int njemu_pause_menu(void_callback_t repaint)
             break;
         }
         if (k == GW_BTN_TIME) {
-            njemu_show_help_overlay(true, is_cps1, repaint);
+            njemu_show_help_overlay(true, emu_id, repaint);
             njemu_input_init(&in, true);
+            bg_redraws = 2;
             dirty = true;
             continue;
         }
@@ -859,85 +961,98 @@ int njemu_pause_menu(void_callback_t repaint)
             if (sel == 0 && enter) {
                 exit_action = 0;
                 break;
-            } else if (sel == 1 && (dir || enter)) {
+            } else if (sel == 1 && enter) {
+                /* Save & Continue: save unified State, commit config once, show Saved icon & resume */
+                power_set_tier(POWER_TIER_P4_280M);
+                odroid_system_emu_save_state(0);
+                cfg_dirty = false;
+                common_set_ingame_overlay(INGAME_OVERLAY_SAVE);
+                exit_action = 0;
+                break;
+            } else if (sel == 2 && enter && has_save) {
+                power_set_tier(POWER_TIER_P4_280M);
+                odroid_system_emu_load_state(0);
+                common_set_ingame_overlay(INGAME_OVERLAY_LOAD);
+                exit_action = 0;
+                break;
+            } else if (sel == 3 && enter) {
+                exit_action = 2; /* Save & Sleep */
+                break;
+            } else if (sel == 4 && enter) {
+                exit_action = 3; /* Save & Exit */
+                break;
+            } else if (sel == 5 && (dir || enter)) {
                 int lv = odroid_display_get_backlight() + (dir ? dir : 1);
                 if (lv < 0) lv = 0;
                 if (lv >= ODROID_BACKLIGHT_LEVEL_COUNT) lv = ODROID_BACKLIGHT_LEVEL_COUNT - 1;
                 odroid_display_set_backlight((int8_t)lv);
                 cfg_dirty = true;
-            } else if (sel == 2 && (dir || enter)) {
+            } else if (sel == 6 && (dir || enter)) {
                 int lv = odroid_audio_volume_get() + (dir ? dir : 1);
                 if (lv < ODROID_AUDIO_VOLUME_MIN) lv = ODROID_AUDIO_VOLUME_MIN;
                 if (lv > ODROID_AUDIO_VOLUME_MAX) lv = ODROID_AUDIO_VOLUME_MAX;
                 odroid_audio_volume_set((int8_t)lv);
                 cfg_dirty = true;
-            } else if (sel == 3 && (dir || enter)) {
+            } else if (sel == 7 && (dir || enter)) {
                 int s = (int)app->speedupEnabled + (dir ? dir : 1);
                 if (s <= SPEEDUP_MIN) s = SPEEDUP_MAX - 1;
                 if (s >= SPEEDUP_MAX) s = SPEEDUP_MIN + 1;
                 app->speedupEnabled = (emu_speedup_t)s;
-            } else if (sel == 4 && enter) {
-                power_set_tier(POWER_TIER_P4_280M);
-                odroid_system_emu_save_state(0);
-                power_set_tier(POWER_TIER_P0_64M);
-                has_save = emu_file_has_save(ACTIVE_FILE);
-                snprintf(toast, sizeof(toast), "State saved to Slot 0!");
-                toast_until_ms = get_elapsed_time() + 1400u;
-            } else if (sel == 5 && enter && has_save) {
-                power_set_tier(POWER_TIER_P4_280M);
-                odroid_system_emu_load_state(0);
-                exit_action = 0;
-                break;
-            } else if (sel == 6 && enter) {
+            } else if (sel == 8 && enter) {
                 if (odroid_overlay_confirm("Reset game?", false, repaint) == 1) {
-                    if (is_cps1) cps1_fe_reset_game();
-                    else         nes_fe_reset_game();
+                    if (is_mvs)       mvs_fe_reset_game();
+                    else if (is_cps1) cps1_fe_reset_game();
+                    else              nes_fe_reset_game();
                     dip_dirty = false;
                     exit_action = 0;
                     break;
                 }
+                bg_redraws = 2;
                 njemu_input_init(&in, true);
-            } else if (sel == 7 && enter) {
-                exit_action = 2;
-                break;
-            } else if (sel == 8 && enter) {
-                exit_action = 1;
-                break;
-            }
-        } else if (tid == PTAB_STATE) {
-            if (sel == 0 && enter) {
-                power_set_tier(POWER_TIER_P4_280M);
-                odroid_system_emu_save_state(0);
-                power_set_tier(POWER_TIER_P0_64M);
-                has_save = emu_file_has_save(ACTIVE_FILE);
-                snprintf(toast, sizeof(toast), "State saved to Slot 0!");
-                toast_until_ms = get_elapsed_time() + 1400u;
-            } else if (sel == 1 && enter && has_save) {
-                power_set_tier(POWER_TIER_P4_280M);
-                odroid_system_emu_load_state(0);
-                exit_action = 0;
-                break;
-            } else if (sel == 2 && enter && has_save) {
-                if (odroid_overlay_confirm("Delete Slot 0 save?", false, repaint) == 1) {
-                    power_set_tier(POWER_TIER_P4_280M);
+            } else if (sel == 9 && enter && has_save) {
+                if (odroid_overlay_confirm("Delete saved state?", false, repaint) == 1) {
                     store_erase(ACTIVE_FILE->save_address, ACTIVE_FILE->save_size);
                     odroid_settings_rom_save_time_set(ACTIVE_FILE->id, 0u);
                     odroid_settings_commit();
-                    power_set_tier(POWER_TIER_P0_64M);
+                    cfg_dirty = false;
                     has_save = false;
-                    snprintf(toast, sizeof(toast), "Slot 0 erased.");
+                    snprintf(toast, sizeof(toast), "Saved state erased.");
                     toast_until_ms = get_elapsed_time() + 1400u;
                 }
+                bg_redraws = 2;
                 njemu_input_init(&in, true);
-            } else if (sel == 3 && enter) {
-                power_set_tier(POWER_TIER_P4_280M);
-                odroid_system_emu_save_state(0);
-                exit_action = 1;
-                break;
+            } else if (sel == 10 && enter) {
+                if (odroid_overlay_confirm("Exit without saving?", false, repaint) == 1) {
+                    exit_action = 1;
+                    break;
+                }
+                bg_redraws = 2;
+                njemu_input_init(&in, true);
             }
         } else if (tid == PTAB_INPUT) {
             uint8_t tb = (uint8_t)odroid_settings_turbo_buttons_get();
-            if (sel == 0) {
+            if (is_mvs) {
+                if (sel == 0) {
+                    mvs_fe_set_swap_ab(!mvs_fe_get_swap_ab());
+                    cfg_dirty = true;
+                } else if (sel == 1) {
+                    odroid_settings_turbo_buttons_set((int8_t)(tb ^ 1u));
+                    cfg_dirty = true;
+                } else if (sel == 2) {
+                    odroid_settings_turbo_buttons_set((int8_t)(tb ^ 2u));
+                    cfg_dirty = true;
+                } else if (sel == 3) {
+                    uint8_t sp = odroid_settings_turbo_interval_get();
+                    sp = (uint8_t)((sp + (dir < 0 ? 4u : 1u)) % 5u);
+                    odroid_settings_turbo_interval_set(sp);
+                    cfg_dirty = true;
+                } else {
+                    odroid_settings_turbo_buttons_set(0);
+                    cfg_dirty = true;
+                    snprintf(toast, sizeof(toast), "Turbo A/B cleared.");
+                    toast_until_ms = get_elapsed_time() + 1200u;
+                }
+            } else if (sel == 0) {
                 if (is_cps1) cps1_fe_set_swap_ab(!cps1_fe_get_swap_ab());
                 else         nes_fe_set_swap_ab(!nes_fe_get_swap_ab());
                 cfg_dirty = true;
@@ -971,12 +1086,38 @@ int njemu_pause_menu(void_callback_t repaint)
                 toast_until_ms = get_elapsed_time() + 1200u;
             }
         } else if (tid == PTAB_CFG) {
-            if (is_cps1) {
+            if (is_mvs) {
+                if (sel == 0) {
+                    mvs_fe_set_disp_mode(mvs_fe_get_disp_mode() ^ 1u);
+                    bg_redraws = 2;
+                    cfg_dirty = true;
+                } else if (sel == 1) {
+                    uint8_t ov = odroid_settings_rom_power_override_get(ACTIVE_FILE->id);
+                    ov = (uint8_t)((ov + (dir < 0 ? 3u : 1u)) % 4u);
+                    odroid_settings_rom_power_override_set(ACTIVE_FILE->id, ov);
+                    cfg_dirty = true;
+                } else if (sel == 2) {
+                    odroid_settings_battery_hud_set(!odroid_settings_battery_hud_get());
+                    cfg_dirty = true;
+                } else if (sel == 3) {
+                    mvs_fe_set_perf_hud(!mvs_fe_get_perf_hud());
+                    cfg_dirty = true;
+                } else if (sel == 4 && enter) {
+                    mvs_fe_trigger_unibios_menu();
+                    exit_action = 0;
+                    break;
+                } else if (sel == 5 && enter) {
+                    mvs_fe_trigger_test_menu();
+                    exit_action = 0;
+                    break;
+                }
+            } else if (is_cps1) {
                 if (sel == 0) {
                     uint8_t dm = cps1_fe_get_disp_mode();
                     if (cps1_fe_is_vertical()) dm = (dm == 2) ? 3 : 2;
                     else                       dm = (dm == 0) ? 1 : 0;
                     cps1_fe_set_disp_mode(dm);
+                    bg_redraws = 2;
                     cfg_dirty = true;
                 } else if (sel == 1) {
                     uint8_t ov = odroid_settings_rom_power_override_get(ACTIVE_FILE->id);
@@ -1005,24 +1146,29 @@ int njemu_pause_menu(void_callback_t repaint)
                     uint8_t p   = nes_fe_get_palette();
                     p = (uint8_t)((p + (dir < 0 ? (cnt - 1u) : 1u)) % cnt);
                     nes_fe_set_palette(p);
+                    bg_redraws = 2;
                     cfg_dirty = true;
                 } else if (sel == 1) {
                     int m = odroid_display_get_scaling_mode() + (dir < 0 ? -1 : 1);
                     if (m < 0) m = ODROID_DISPLAY_SCALING_COUNT - 1;
                     if (m >= ODROID_DISPLAY_SCALING_COUNT) m = 0;
                     odroid_display_set_scaling_mode((odroid_display_scaling_t)m);
+                    bg_redraws = 2;
                     cfg_dirty = true;
                 } else if (sel == 2) {
                     int m = odroid_display_get_filter_mode() + (dir < 0 ? -1 : 1);
                     if (m < 0) m = ODROID_DISPLAY_FILTER_COUNT - 1;
                     if (m >= ODROID_DISPLAY_FILTER_COUNT) m = 0;
                     odroid_display_set_filter_mode((odroid_display_filter_t)m);
+                    bg_redraws = 2;
                     cfg_dirty = true;
                 } else if (sel == 3) {
                     nes_fe_set_overscan_v(!nes_fe_get_overscan_v());
+                    bg_redraws = 2;
                     cfg_dirty = true;
                 } else if (sel == 4) {
                     nes_fe_set_overscan_h(!nes_fe_get_overscan_h());
+                    bg_redraws = 2;
                     cfg_dirty = true;
                 } else if (sel == 5) {
                     nes_fe_set_sprite_limit(!nes_fe_get_sprite_limit());
@@ -1116,21 +1262,23 @@ int njemu_pause_menu(void_callback_t repaint)
     }
 
     odroid_settings_StartupFile_set(NULL);
-    if (cfg_dirty) {
-        power_set_tier(POWER_TIER_P4_280M);
-        odroid_settings_commit();
-    }
 
     if (exit_action == 1) {
+        /* Exit (No Save): switch_app(0) commits StartupFile=0 + any dirty cfg in one write */
         odroid_system_switch_app(0);
     } else if (exit_action == 2) {
+        /* Save & Sleep: deferred save + sleep commits save_ts + cfg + StartupFile once */
         power_set_tier(POWER_TIER_P4_280M);
-#if OFF_SAVESTATE == 1
-        odroid_system_emu_save_state(1);
-#else
-        odroid_system_emu_save_state(0);
-#endif
+        odroid_system_emu_save_state_deferred(0);
         odroid_system_sleep();
+    } else if (exit_action == 3) {
+        /* Save & Exit: deferred save + switch_app(0) commits save_ts + cfg + StartupFile=0 once */
+        power_set_tier(POWER_TIER_P4_280M);
+        odroid_system_emu_save_state_deferred(0);
+        odroid_system_switch_app(0);
+    } else if (cfg_dirty) {
+        /* Commit config at P0 64 MHz (NOR flash erase is hardware-timed, no 280 MHz boost needed) */
+        odroid_settings_commit();
     }
 
     (void)odroid_system_get_stats();

@@ -51,10 +51,16 @@ static uint32_t frame_counter;
 static uint32_t total_m68k_cycles;
 static uint32_t total_z80_cycles;
 static uint8_t  cps1_z80_mute_skip = 1;
+static uint16_t cps1_vol_scale     = 256u;
 
 void cps1_set_z80_mute_skip(int enable)
 {
     cps1_z80_mute_skip = enable ? 1u : 0u;
+}
+
+void cps1_set_volume_scale(uint16_t factor)
+{
+    cps1_vol_scale = factor;
 }
 
 void cps1_set_dip(int bank, uint8_t val)
@@ -616,6 +622,10 @@ int cps1_init(const uint8_t *xip_rom, uint32_t rom_size,
         } else {
             qsound_init(sound1_rom, sound1_size);
         }
+        /* Match NJEMU qsound.c:161 — The Punisher writes 1/4 volume values vs dino/wof */
+        if (strncmp(hdr->short_name, "punish", 6) == 0) {
+            qsound_set_gain(1024u); /* Exact NJEMU 4.0x (+12 dB) boost to match dino/wof */
+        }
     } else {
         ym2151_init(ym2151_irq_callback);
         if (has_oki) {
@@ -669,6 +679,42 @@ void cps1_shutdown(void)
     cps1_xip_base = NULL;
 }
 
+static void cps1_synth_std_audio(int16_t *dst, int32_t count)
+{
+    int32_t rem = count;
+    int32_t vs  = (int32_t)cps1_vol_scale;
+    while (rem > 0) {
+        int32_t n = rem > 512 ? 512 : rem;
+        ym2151_update_mono(snd_mix_buf, n);
+        /* 0.75x YM2151 headroom prevents FM+OKI clipping in Final Fight / 1941 / Magic Sword */
+        for (int32_t i = 0; i < n; i++) {
+            snd_mix_buf[i] = (snd_mix_buf[i] * 3) >> 2;
+        }
+        if (has_oki) okim6295_update_add_mono(snd_mix_buf, n);
+        if (vs == 256) {
+            for (int32_t i = 0; i < n; i++) {
+                int32_t v = snd_mix_buf[i];
+                if (v > 24576)       v = 24576 + ((v - 24576) >> 2);
+                else if (v < -24576) v = -24576 - ((-24576 - v) >> 2);
+                if (v > 32767)       v = 32767;
+                else if (v < -32768) v = -32768;
+                dst[i] = (int16_t)v;
+            }
+        } else {
+            for (int32_t i = 0; i < n; i++) {
+                int32_t v = snd_mix_buf[i];
+                if (v > 24576)       v = 24576 + ((v - 24576) >> 2);
+                else if (v < -24576) v = -24576 - ((-24576 - v) >> 2);
+                if (v > 32767)       v = 32767;
+                else if (v < -32768) v = -32768;
+                dst[i] = (int16_t)((v * vs) >> 8);
+            }
+        }
+        dst += n;
+        rem -= n;
+    }
+}
+
 void cps1_run_frame(uint16_t *lcd_fb, int render_video,
                     int16_t *audio_out, int audio_samples,
                     const cps1_input_t *inp, cps1_display_mode_t disp_mode)
@@ -689,6 +735,8 @@ void cps1_run_frame(uint16_t *lcd_fb, int render_video,
     const int32_t z80_per_slice  = is_qsound ? 8333 : 3729;
     /* Skip Z80 sound CPU when muted after initial boot handshake (verified bit-exact on dino/wof) */
     const int skip_z80 = (!audio_out && cps1_z80_mute_skip && frame_counter >= 30u);
+    const int synth_std_inline = (!is_qsound && audio_out && audio_samples > 0);
+    int32_t   aud_pos = 0;
 
     for (int s = 0; s < slices; s++) {
         total_m68k_cycles += (uint32_t)C68k_Exec(&C68K, m68k_per_slice);
@@ -707,6 +755,16 @@ void cps1_run_frame(uint16_t *lcd_fb, int render_video,
                 ym2151_tick_timers(z80_per_slice);
             }
         }
+
+        /* Synthesize YM2151+OKI6295 at 480 Hz (every 2 slices) for ultra-clean mid-frame SFX updates */
+        if (synth_std_inline && ((s & 1) == 1)) {
+            int32_t target = (s == slices - 1) ? audio_samples : ((audio_samples * (s + 1)) >> 4);
+            int32_t chunk  = target - aud_pos;
+            if (chunk > 0) {
+                cps1_synth_std_audio(audio_out + aud_pos, chunk);
+                aud_pos += chunk;
+            }
+        }
     }
 
     /* VBlank IRQ2 + render + 1-frame OBJ/Palette latch (exact NJEMU/CPS1 order) */
@@ -722,27 +780,9 @@ void cps1_run_frame(uint16_t *lcd_fb, int render_video,
         cps1_cheat_apply_frame();
     }
 
-    /* Native mono audio synthesis (completely skipped when muted for max battery WFI!) */
-    if (audio_out && audio_samples > 0) {
-        if (is_qsound) {
-            qsound_update_mono(audio_out, audio_samples);
-        } else {
-            int32_t rem = audio_samples;
-            int16_t *dst = audio_out;
-            while (rem > 0) {
-                int32_t n = rem > 512 ? 512 : rem;
-                ym2151_update_mono(snd_mix_buf, n);
-                if (has_oki) okim6295_update_add_mono(snd_mix_buf, n);
-                for (int32_t i = 0; i < n; i++) {
-                    int32_t v = snd_mix_buf[i];
-                    if (v > 32767)       v = 32767;
-                    else if (v < -32768) v = -32768;
-                    dst[i] = (int16_t)v;
-                }
-                dst += n;
-                rem -= n;
-            }
-        }
+    /* QSound mono audio synthesis (completely skipped when muted for max battery WFI!) */
+    if (audio_out && audio_samples > 0 && is_qsound) {
+        qsound_update_mono_scaled(audio_out, audio_samples, cps1_vol_scale);
     }
 
     frame_counter++;

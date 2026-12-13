@@ -60,12 +60,13 @@ static bool cps1_load_from_flash(const uint8_t *flash_ptr, uint32_t flash_size)
 
 static bool SaveState(char *pathName)
 {
-    (void)pathName;
     if (!ACTIVE_FILE || !ACTIVE_FILE->save_address) return false;
     bool ok = cps1_save_to_flash(ACTIVE_FILE->save_address, ACTIVE_FILE->save_size);
     if (ok) {
         odroid_settings_rom_save_time_set(ACTIVE_FILE->id, rg_rtc_pack_now());
-        odroid_settings_commit();
+        if (!pathName || strcmp(pathName, "0_defer") != 0) {
+            odroid_settings_commit();
+        }
     }
     return ok;
 }
@@ -306,7 +307,6 @@ static void draw_cps1_perf_hud(bool muted)
 static void cps1_repaint_menu_bg(void)
 {
     cps1_video_render_frame(lcd_get_active_buffer(), cps1_disp_mode, 0);
-    common_ingame_overlay();
 }
 
 /* ============================================================================
@@ -330,13 +330,13 @@ int app_main_cps1(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
     }
 
     /* Per-game persistent config initialization & load */
-    uint8_t def_disp = cps1_is_vertical() ? (uint8_t)CPS1_DISP_TATE_90 : (uint8_t)CPS1_DISP_FIT_6_5;
+    uint8_t def_disp = cps1_is_vertical() ? (uint8_t)CPS1_DISP_YOKO_FIT : (uint8_t)CPS1_DISP_FIT_6_5;
     odroid_settings_rom_ensure_init(ACTIVE_FILE->id, true, def_disp);
     rom_config_t *rc = odroid_settings_rom_get(ACTIVE_FILE->id);
     if (rc) {
         uint8_t dm = rc->video_cfg & 3u;
         if (cps1_is_vertical()) {
-            cps1_disp_mode = (dm == CPS1_DISP_YOKO_FIT) ? CPS1_DISP_YOKO_FIT : CPS1_DISP_TATE_90;
+            cps1_disp_mode = (dm == CPS1_DISP_TATE_90) ? CPS1_DISP_TATE_90 : CPS1_DISP_YOKO_FIT;
         } else {
             cps1_disp_mode = (dm == CPS1_DISP_CROP_1_1) ? CPS1_DISP_CROP_1_1 : CPS1_DISP_FIT_6_5;
         }
@@ -398,17 +398,12 @@ int app_main_cps1(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
         bool muted = common_emu_sound_loop_is_muted();
         int16_t *audio_buf = muted ? NULL : audio_get_active_buffer();
         uint16_t audio_len = muted ? 0u   : audio_get_buffer_length();
+        if (!muted) {
+            cps1_set_volume_scale((uint16_t)common_emu_sound_get_volume());
+        }
 
         uint16_t *fb = draw_frame ? lcd_get_active_buffer() : NULL;
         cps1_run_frame(fb, draw_frame ? 1 : 0, audio_buf, (int)audio_len, &inp, cps1_disp_mode);
-
-        /* Apply volume scaling in-place on active DMA buffer */
-        if (audio_buf && audio_len > 0) {
-            int32_t factor = common_emu_sound_get_volume();
-            for (uint16_t i = 0; i < audio_len; i++) {
-                audio_buf[i] = (int16_t)(((int32_t)audio_buf[i] * factor) >> 8);
-            }
-        }
 
         if (draw_frame) {
             common_ingame_overlay();
@@ -424,7 +419,10 @@ int app_main_cps1(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
 
         common_emu_sound_sync(false);
 
-        common_emu_dvfs_update(busy_cycles, !draw_frame, POWER_TIER_P1_84M, POWER_TIER_P4_280M);
+        /* Keep >=P2 (160 MHz) when unmuted so sudden YM2151/OKI bursts never underrun SAI DMA */
+        common_emu_dvfs_update(busy_cycles, !draw_frame,
+                               muted ? POWER_TIER_P1_84M : POWER_TIER_P2_144M,
+                               POWER_TIER_P4_280M);
     }
 
     return 0;

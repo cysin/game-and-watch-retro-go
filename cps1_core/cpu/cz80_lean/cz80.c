@@ -23,12 +23,12 @@ cz80_struc CZ80 CZ80_DTCM_VAR;
 /* 0-byte RAM unmapped fetch page (4 KB of 0x00 NOPs in Flash!) */
 static const UINT8 CZ80_FLASH_CONST cz80_bad_address[1 << CZ80_FETCH_SFT] = { 0 };
 
-/* Small 1,280-byte flag LUTs (initialized once in Cz80_Init) */
-static UINT8 SZ[256];
-static UINT8 SZP[256];
-static UINT8 SZ_BIT[256];
-static UINT8 SZHV_inc[256];
-static UINT8 SZHV_dec[256];
+/* Small 1,280-byte flag LUTs in 0-wait DTCM (initialized once in Cz80_Init) */
+static UINT8 SZ[256]       CZ80_DTCM_VAR;
+static UINT8 SZP[256]      CZ80_DTCM_VAR;
+static UINT8 SZ_BIT[256]   CZ80_DTCM_VAR;
+static UINT8 SZHV_inc[256] CZ80_DTCM_VAR;
+static UINT8 SZHV_dec[256] CZ80_DTCM_VAR;
 
 static INT32 Cz80_Interrupt_Callback(INT32 line)
 {

@@ -264,20 +264,12 @@ void FCEUD_Message(char *s)
 static bool SaveState(char *pathName)
 {
     if (ACTIVE_FILE->save_size > 0) {
-#if OFF_SAVESTATE==1
-        if (strcmp(pathName,"1") == 0) {
-            // Save in common save slot (during a power off)
-            memstream_set_buffer((uint8_t*)&__OFFSAVEFLASH_START__, (uint64_t)ACTIVE_FILE->save_size);
-            FCEUSS_Save_Mem();
-        } else {
-#endif
-            memstream_set_buffer((uint8_t*)ACTIVE_FILE->save_address, (uint64_t)ACTIVE_FILE->save_size);
-            FCEUSS_Save_Mem();
-            odroid_settings_rom_save_time_set(ACTIVE_FILE->id, rg_rtc_pack_now());
+        memstream_set_buffer((uint8_t*)ACTIVE_FILE->save_address, (uint64_t)ACTIVE_FILE->save_size);
+        FCEUSS_Save_Mem();
+        odroid_settings_rom_save_time_set(ACTIVE_FILE->id, rg_rtc_pack_now());
+        if (!pathName || strcmp(pathName, "0_defer") != 0) {
             odroid_settings_commit();
-#if OFF_SAVESTATE==1
         }
-#endif
     }
     return true;
 }
@@ -495,7 +487,8 @@ static void blit_5to6(uint8_t *src, uint16_t *framebuffer) {
     const uint16_t *pal = palette565;
     int w1_adjusted = NES_WIDTH - 4 - (crop_overscan_h ? 16 : 0);
     int h2 = GW_LCD_HEIGHT - (crop_overscan_v ? 16 : 0);
-    int dst_x_offset = (WIDTH - 307) / 2 + (crop_overscan_h ? 9 : 0);
+    /* Keep dst_x_offset even so 32-bit posted writes remain 4-byte aligned (-mno-unaligned-access) */
+    int dst_x_offset = ((WIDTH - 307) / 2 + (crop_overscan_h ? 9 : 0)) & ~1;
     int src_x_offset = crop_overscan_h ? 8 : 0;
     uint32_t y_offset = crop_overscan_v ? 8u : 0u;
 

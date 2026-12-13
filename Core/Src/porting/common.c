@@ -175,8 +175,18 @@ void common_emu_input_loop(odroid_gamepad_state_t *joystick, odroid_dialog_choic
     static bool macro_activated = false;
     static uint32_t pause_down_ms = 0;
     static uint8_t clear_frames = 0;
+    static bool dim_swallow = false;
 
-    common_power_check_idle(joystick->bitmask != 0, true);
+    if (common_power_check_idle(joystick->bitmask != 0, true)) {
+        dim_swallow = true;
+    }
+    if (dim_swallow) {
+        if (joystick->bitmask == 0) {
+            dim_swallow = false;
+        }
+        memset(joystick, 0, sizeof(odroid_gamepad_state_t));
+        return;
+    }
 
     if (joystick->values[GW_BTN_PAUSE]) {
         if (!pause_pressed) {
@@ -188,11 +198,11 @@ void common_emu_input_loop(odroid_gamepad_state_t *joystick, odroid_dialog_choic
 
         if (last_key < 0) {
             if (joystick->values[GW_BTN_POWER]) {
-                /* Do NOT save-state and then poweroff */
+                /* Sleep without saving state (clears StartupFile so wake returns cleanly to Browser) */
                 last_key = GW_BTN_POWER;
                 pause_hint_active = false;
                 audio_stop_playing();
-                odroid_system_sleep();
+                odroid_system_sleep_no_resume();
             }
             else if (joystick->values[GW_BTN_GAME]) {
 #if ENABLE_SCREENSHOT
@@ -241,22 +251,31 @@ void common_emu_input_loop(odroid_gamepad_state_t *joystick, odroid_dialog_choic
                 set_ingame_overlay(INGAME_OVERLAY_BRIGHTNESS);
             }
             else if (joystick->values[GW_BTN_A]) {
+                /* Save & Continue shortcut */
                 last_key = GW_BTN_A;
                 odroid_audio_mute(true);
-                set_ingame_overlay(INGAME_OVERLAY_SAVE);
+                power_tier_t prev_tier = power_get_tier();
                 power_set_tier(POWER_TIER_P4_280M);
                 odroid_system_emu_save_state(0);
+                power_set_tier(prev_tier);
+                set_ingame_overlay(INGAME_OVERLAY_SAVE);
                 odroid_audio_mute(false);
                 common_emu_state.startup_frames = 0;
             }
             else if (joystick->values[GW_BTN_B]) {
-                /* Guard against loading an empty/erased flash save slot */
+                /* Load State shortcut (guarded against empty slot) */
                 last_key = GW_BTN_B;
                 if (emu_file_has_save(ACTIVE_FILE)) {
+                    odroid_audio_mute(true);
+                    power_tier_t prev_tier = power_get_tier();
                     power_set_tier(POWER_TIER_P4_280M);
                     odroid_system_emu_load_state(0);
+                    power_set_tier(prev_tier);
+                    odroid_audio_mute(false);
                     common_emu_state.startup_frames = 0;
                     set_ingame_overlay(INGAME_OVERLAY_LOAD);
+                } else {
+                    set_ingame_overlay(INGAME_OVERLAY_NO_STATE);
                 }
             }
             else if (joystick->values[GW_BTN_START]) {
@@ -329,13 +348,10 @@ void common_emu_input_loop(odroid_gamepad_state_t *joystick, odroid_dialog_choic
     }
 
     if (joystick->values[ODROID_INPUT_POWER]) {
-        // Save-state and poweroff
+        /* Direct POWER = Save & Sleep (single CONFIGFLASH commit via deferred save) */
         audio_stop_playing();
-#if OFF_SAVESTATE==1
-        app->saveState("1");
-#else
-        app->saveState("0");
-#endif
+        power_set_tier(POWER_TIER_P4_280M);
+        odroid_system_emu_save_state_deferred(0);
         odroid_system_sleep();
     }
 
@@ -613,11 +629,7 @@ bool common_power_check_idle(bool has_input, bool allow_ingame_sleep) {
             audio_stop_playing();
             odroid_display_set_dimmed(false);
             power_set_tier(POWER_TIER_P4_280M);
-#if OFF_SAVESTATE == 1
-            odroid_system_emu_save_state(1);
-#else
-            odroid_system_emu_save_state(0);
-#endif
+            odroid_system_emu_save_state_deferred(0);
             odroid_system_sleep();
         }
     }
@@ -943,6 +955,11 @@ void common_ingame_overlay(void) {
             else
                 draw_img(fb, IMG_BUTTON_B, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
             break;
+        case INGAME_OVERLAY_NO_STATE:
+            njemu_ui_fill_rect(240, 22, 74, 18, curr_colors->surface_c);
+            njemu_ui_draw_border(240, 22, 74, 18, C_ORANGE);
+            i18n_draw_text_line(248, 25, 60, "No State", C_ORANGE, curr_colors->surface_c, 1, curr_lang);
+            break;
         case INGAME_OVERLAY_SPEEDUP:
             DARKEN_IMG_ONLY();
             switch(app->speedupEnabled){
@@ -976,4 +993,8 @@ void common_ingame_overlay(void) {
 static void set_ingame_overlay(ingame_overlay_t type){
     common_emu_state.overlay = type;
     common_emu_state.last_overlay_time = get_elapsed_time();
+}
+
+void common_set_ingame_overlay(ingame_overlay_t type){
+    set_ingame_overlay(type);
 }

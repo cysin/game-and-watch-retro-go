@@ -14,6 +14,12 @@ static qsound_state_t qs;
 static const int8_t  *qs_rom      = NULL;
 static uint32_t       qs_rom_mask = 0;
 static uint8_t        qs_is_4bit  = 0;
+static uint16_t       qs_gain_q8  = 256u; /* 1.0x default (dino/wof); 1024u (4.0x) for punisher */
+
+void qsound_set_gain(uint16_t gain_q8)
+{
+    qs_gain_q8 = gain_q8 ? gain_q8 : 256u;
+}
 
 /* O(1) sample fetch supporting both raw 8-bit PCM and 33B/64-sample 4-bit block-float */
 static inline int8_t qs_read_sample(uint32_t addr)
@@ -43,6 +49,7 @@ void qsound_init(const uint8_t *sample_rom, uint32_t sample_rom_size)
 {
     qs_rom     = (const int8_t *)sample_rom;
     qs_is_4bit = 0;
+    qs_gain_q8 = 256u;
     /* Compute power-of-two mask (all CPS1 QSound sample ROMs are 2 MB or 4 MB) */
     uint32_t m = 1;
     while (m < sample_rom_size) m <<= 1;
@@ -54,6 +61,7 @@ void qsound_init_4bit(const uint8_t *sample_rom, uint32_t sample_rom_size)
 {
     qs_rom     = (const int8_t *)sample_rom;
     qs_is_4bit = 1;
+    qs_gain_q8 = 256u;
     uint32_t orig_samples = (sample_rom_size / 33u) * 64u;
     uint32_t m = 1;
     while (m < orig_samples) m <<= 1;
@@ -184,7 +192,7 @@ static inline void qsound_adpcm_step(qsound_adpcm_ch_t *v, int nibble)
     v->step_size = (int16_t)ss;
 }
 
-void qsound_update_mono(int16_t *out_buf, int32_t length)
+void qsound_update_mono_scaled(int16_t *out_buf, int32_t length, uint16_t vol_scale)
 {
     if (!qs_rom || !qs_rom_mask) {
         memset(out_buf, 0, (size_t)length * sizeof(int16_t));
@@ -205,7 +213,7 @@ void qsound_update_mono(int16_t *out_buf, int32_t length)
 
             uint32_t bank_base = (uint32_t)(p->bank & 0x7fu) << 16;
             uint32_t pitch_step = (uint32_t)p->pitch << 4; /* 16.16 @ 24 kHz */
-            int32_t  vol = (int32_t)p->vol;
+            int32_t  vol = ((int32_t)p->vol * (int32_t)qs_gain_q8) >> 8;
             uint32_t ofs = p->offset;
             uint32_t adr = p->address;
             uint32_t end = p->end;
@@ -248,17 +256,36 @@ void qsound_update_mono(int16_t *out_buf, int32_t length)
             }
         }
 
-        /* Clamp to int16_t */
-        for (int32_t i = 0; i < chunk; i++) {
-            int32_t s = mix[i];
-            if (s > 32767)       s = 32767;
-            else if (s < -32768) s = -32768;
-            out_buf[i] = (int16_t)s;
+        /* Soft-knee limit above +/-24576 + clamp to int16_t & fuse output volume scaling */
+        if (vol_scale == 256u) {
+            for (int32_t i = 0; i < chunk; i++) {
+                int32_t s = mix[i];
+                if (s > 24576)       s = 24576 + ((s - 24576) >> 2);
+                else if (s < -24576) s = -24576 - ((-24576 - s) >> 2);
+                if (s > 32767)       s = 32767;
+                else if (s < -32768) s = -32768;
+                out_buf[i] = (int16_t)s;
+            }
+        } else {
+            int32_t vs = (int32_t)vol_scale;
+            for (int32_t i = 0; i < chunk; i++) {
+                int32_t s = mix[i];
+                if (s > 24576)       s = 24576 + ((s - 24576) >> 2);
+                else if (s < -24576) s = -24576 - ((-24576 - s) >> 2);
+                if (s > 32767)       s = 32767;
+                else if (s < -32768) s = -32768;
+                out_buf[i] = (int16_t)((s * vs) >> 8);
+            }
         }
 
         out_buf += chunk;
         length  -= chunk;
     }
+}
+
+void qsound_update_mono(int16_t *out_buf, int32_t length)
+{
+    qsound_update_mono_scaled(out_buf, length, 256u);
 }
 
 void qsound_get_state(qsound_state_t *out) { *out = qs; }

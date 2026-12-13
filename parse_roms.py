@@ -21,8 +21,9 @@ MAX_CHEAT_CODES = 16
 MAX_COMPRESSED_NES_SIZE = 0x00080010  # 512 KB + 16-byte header
 
 SAVE_SIZES = {
-    "nes": 24 * 1024,   # fallback; overridden by nesmapper.py
-    "cps1": 32 * 1024,  # LZSS4K+RLE v3 compressed savestate
+    "nes": 24 * 1024,    # fallback; overridden by nesmapper.py
+    "cps1": 32 * 1024,   # LZSS4K+RLE v3 compressed savestate
+    "neogeo": 128 * 1024, # LZSS4K+RLE MVSS compressed savestate (~25-30 KB typical)
 }
 
 SYSTEM_PROTO_TEMPLATE = """\
@@ -302,6 +303,8 @@ class ROMParser:
             self.gcc_prefix / "arm-none-eabi-objcopy",
             "--rename-section",
             ".data=.extflash_game_rom,alloc,load,readonly,data,contents",
+            "--set-section-alignment",
+            ".data=32",
             "-I", "binary",
             "-O", "elf32-littlearm",
             "-B", "armv7e-m",
@@ -325,8 +328,8 @@ class ROMParser:
         n = len(codes_and_descs)
         return (
             f"#if CHEAT_CODES == 1\n"
-            f"const char* {prefix}CODE_{num}[{n}] = {codes};\n"
-            f"const char* {prefix}DESC_{num}[{n}] = {descs};\n"
+            f"const char* const {prefix}CODE_{num}[{n}] = {codes};\n"
+            f"const char* const {prefix}DESC_{num}[{n}] = {descs};\n"
             f"const int {prefix}{num}_COUNT = {n};\n"
             f"#endif\n"
         )
@@ -378,6 +381,8 @@ class ROMParser:
         cheat_prefix: str,
         current_id: int,
         compress: str = None,
+        array_name: str = None,
+        allow_save: bool = True,
     ):
         json_file = Path(__file__).parent / "roms" / f"{folder}.json"
         if json_file.exists():
@@ -420,12 +425,15 @@ class ROMParser:
         for rom in roms:
             rom.rom_id = current_id
             current_id += 1
+            if not allow_save:
+                rom.enable_save = False
 
         system_save_size = 0
         total_save_size = 0
         total_rom_size = 0
         pubcount = sum(1 for r in roms if r.publish)
-        save_size = SAVE_SIZES.get(folder, 0)
+        save_size = SAVE_SIZES.get(folder, 0) if allow_save else 0
+        arr_sym = array_name if array_name else (folder + "_roms")
 
         out_lines = [SYSTEM_PROTO_TEMPLATE.format(name=variable_name)]
         for i, rom in enumerate(roms):
@@ -434,10 +442,12 @@ class ROMParser:
             if folder == "nes":
                 save_size = run_nesmapper("savesize", rom.path)
 
-            if rom.enable_save:
+            if rom.enable_save and save_size > 0:
                 rom_save_size = ((save_size + 4095) // 4096) * 4096
                 total_save_size += rom_save_size
                 system_save_size = max(system_save_size, rom_save_size)
+            else:
+                rom.enable_save = False
             total_rom_size += rom.size
 
             if rom.embed:
@@ -447,12 +457,12 @@ class ROMParser:
             if cheat_prefix:
                 out_lines.append(self.generate_cheat_entry(cheat_prefix, i, rom.get_cheat_codes()))
 
-        out_lines.append(self.generate_rom_entries(folder + "_roms", roms, save_prefix, variable_name, cheat_prefix))
+        out_lines.append(self.generate_rom_entries(arr_sym, roms, save_prefix, variable_name, cheat_prefix))
         out_lines.append(
             SYSTEM_TEMPLATE.format(
                 name=variable_name,
                 system_name=system_name,
-                variable_name=folder + "_roms",
+                variable_name=arr_sym,
                 extension=folder,
                 roms_count=pubcount,
             )
@@ -483,6 +493,8 @@ class ROMParser:
         romdef.setdefault("nes", {})
         romdef.setdefault("nes_bios", {})
         romdef.setdefault("cps1", {})
+        romdef.setdefault("neogeo", {})
+        romdef.setdefault("neogeo_bios", {})
 
         # Auto-pack raw CPS1 .zip archives into .cps1x bundles when cps1_pack is built
         cps1_packer = Path("tools/cps1_packer/cps1_pack")
@@ -551,9 +563,47 @@ class ROMParser:
         if cps1_rom_sz > 0:
             build_config += "#define ENABLE_EMULATOR_CPS1\n"
 
+        # SNK Neo Geo MVS XIP bundles (.mvsx) + shared BIOS (mvs_bios.bin)
+        sys_save, save_sz, mvs_rom_sz, current_id, _ = self.generate_system(
+            "Core/Src/retro-go/neogeo_roms.c",
+            "SNK Neo Geo MVS",
+            "neogeo_system",
+            "neogeo",
+            ["mvsx"],
+            "SAVE_MVS_",
+            romdef["neogeo"],
+            "CHT_MVS_",
+            current_id,
+        )
+        total_save_size += save_sz
+        total_rom_size += mvs_rom_sz
+        larger_save_size = max(larger_save_size, sys_save)
+        if mvs_rom_sz > 0:
+            build_config += "#define ENABLE_EMULATOR_MVS\n"
+
+        mvs_bios_exts = ["bin"] if mvs_rom_sz > 0 else []
+        _, save_sz, mvs_bios_sz, current_id, _ = self.generate_system(
+            "Core/Src/retro-go/neogeo_bios.c",
+            "Neo Geo BIOS",
+            "neogeo_bios",
+            "neogeo",
+            mvs_bios_exts,
+            "SAVE_MVSB_",
+            romdef["neogeo_bios"],
+            None,
+            current_id,
+            array_name="neogeo_bios_roms",
+            allow_save=False,
+        )
+        total_save_size += save_sz
+        total_rom_size += mvs_bios_sz
+        if mvs_rom_sz > 0 and mvs_bios_sz == 0:
+            print("Error: Found .mvsx ROMs in roms/neogeo/ but missing shared BIOS roms/neogeo/mvs_bios.bin!")
+            sys.exit(1)
+
         total_size = total_save_size + total_rom_size
         if total_size == 0:
-            print("No roms found! Add .nes ROMs to roms/nes/ or .cps1x/.zip ROMs to roms/cps1/")
+            print("No roms found! Add .nes, .cps1x, or .mvsx ROMs under roms/")
             sys.exit(1)
 
         if self.args.verbose:

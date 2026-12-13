@@ -37,24 +37,66 @@ extern "C" {
 #define INT32  int32_t
 #endif
 
-#ifdef TARGET_GNW
-#define CZ80_ITCM_FN     __attribute__((section(".itcm_emu")))
-#define CZ80_DTCM_VAR    __attribute__((section(".dtcm_emu")))
-#define CZ80_FLASH_CONST __attribute__((section(".extflash_emu_data")))
-#else
-#define CZ80_ITCM_FN
-#define CZ80_DTCM_VAR
-#define CZ80_FLASH_CONST
+#ifdef CZ80_PREFIX_MVS
+#define CZ80                   CZ80_MVS
+#define Cz80_Init              Cz80_MVS_Init
+#define Cz80_Reset             Cz80_MVS_Reset
+#define Cz80_Exec              Cz80_MVS_Exec
+#define Cz80_Set_IRQ           Cz80_MVS_Set_IRQ
+#define Cz80_Get_Reg           Cz80_MVS_Get_Reg
+#define Cz80_Set_Reg           Cz80_MVS_Set_Reg
+#define Cz80_Set_Fetch         Cz80_MVS_Set_Fetch
+#define Cz80_Set_ReadB         Cz80_MVS_Set_ReadB
+#define Cz80_Set_WriteB        Cz80_MVS_Set_WriteB
+#define Cz80_Set_INPort        Cz80_MVS_Set_INPort
+#define Cz80_Set_OUTPort       Cz80_MVS_Set_OUTPort
+#define Cz80_Set_IRQ_Callback  Cz80_MVS_Set_IRQ_Callback
 #endif
 
-#define CZ80_FETCH_BITS         4   /* 16 x 4 KB pages (exact CPS1 Z80 ROM/bank/RAM alignment) */
+#ifndef CZ80_ITCM_FN
+#ifdef TARGET_GNW
+#ifdef CZ80_PREFIX_MVS
+#define CZ80_ITCM_FN     __attribute__((section(".itcm_mvs")))
+#else
+#define CZ80_ITCM_FN     __attribute__((section(".itcm_emu")))
+#endif
+#else
+#define CZ80_ITCM_FN
+#endif
+#endif
+
+#ifndef CZ80_DTCM_VAR
+#ifdef TARGET_GNW
+#ifdef CZ80_PREFIX_MVS
+#define CZ80_DTCM_VAR    __attribute__((section(".dtcm_mvs")))
+#else
+#define CZ80_DTCM_VAR    __attribute__((section(".dtcm_emu")))
+#endif
+#else
+#define CZ80_DTCM_VAR
+#endif
+#endif
+
+#ifndef CZ80_FLASH_CONST
+#ifdef TARGET_GNW
+#define CZ80_FLASH_CONST __attribute__((section(".extflash_emu_data")))
+#else
+#define CZ80_FLASH_CONST
+#endif
+#endif
+
+#ifndef CZ80_FETCH_BITS
+#define CZ80_FETCH_BITS         4   /* 16 x 4 KB pages (CPS1); MVS uses -DCZ80_FETCH_BITS=5 (32 x 2 KB) */
+#endif
 #define CZ80_FETCH_SFT          (16 - CZ80_FETCH_BITS)
 #define CZ80_FETCH_BANK         (1 << CZ80_FETCH_BITS)
 
 #define CZ80_LITTLE_ENDIAN      1
 #define CZ80_USE_JUMPTABLE      1
 #define CZ80_BIG_FLAGS_ARRAY    0
+#ifndef CZ80_ENCRYPTED_ROM
 #define CZ80_ENCRYPTED_ROM      1
+#endif
 #define CZ80_EMULATE_R_EXACTLY  0
 
 #define zR8(A)      (*CPU->pzR8[A])

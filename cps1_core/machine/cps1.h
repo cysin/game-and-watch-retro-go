@@ -28,8 +28,8 @@ typedef struct {
 typedef enum {
     CPS1_DISP_FIT_6_5  = 0, /* 384x224 -> 320x224 integer 6:5 blended (default horizontal) */
     CPS1_DISP_CROP_1_1 = 1, /* 1:1 sharp center 320x224 crop */
-    CPS1_DISP_TATE_90  = 2, /* Vertical games: hold G&W vertically (full 224x320 screen!) */
-    CPS1_DISP_YOKO_FIT = 3  /* Vertical games: hold G&W horizontally (224x240 centered) */
+    CPS1_DISP_YOKO_FIT = 2, /* Vertical games: rotated 90 deg upright on horizontal G&W (default) */
+    CPS1_DISP_TATE_90  = 3  /* Vertical games: hold G&W vertically (full 224x320 screen) */
 } cps1_display_mode_t;
 
 typedef struct {
@@ -57,6 +57,7 @@ void cps1_run_frame(uint16_t *lcd_fb, int render_video,
                     int16_t *audio_out, int audio_samples,
                     const cps1_input_t *inp, cps1_display_mode_t disp_mode);
 void cps1_set_z80_mute_skip(int enable);
+void cps1_set_volume_scale(uint16_t factor);
 void    cps1_set_dip(int bank, uint8_t val);
 uint8_t cps1_get_dip(int bank);
 void    cps1_get_default_dips(uint8_t out[3]);

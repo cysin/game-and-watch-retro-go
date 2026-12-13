@@ -130,7 +130,8 @@ void okim6295_update_add_mono(int32_t *mono_buf, int32_t length)
                         else if (st < 0) st = 0;
                         v->step = st;
 
-                        curr_sample += v->sample >> 4;
+                        /* -6 dB (>> 5) matches FBNeo CPS1 0.30/0.35 OKI/YM balance & stops multi-voice clipping */
+                        curr_sample += v->sample >> 5;
                         v->offset++;
                     }
                 }

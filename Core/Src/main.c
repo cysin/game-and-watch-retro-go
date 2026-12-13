@@ -243,9 +243,11 @@ void store_erase(const uint8_t *flash_ptr, uint32_t size)
     size += 0x1000 - (size & 0xfff);
   }
 
+  bq24072_set_inhibit(true);
   OSPI_DisableMemoryMappedMode();
   OSPI_EraseSync(save_address, size);
   OSPI_EnableMemoryMappedMode();
+  bq24072_set_inhibit(false);
 }
 
 void store_save(const uint8_t *flash_ptr, const uint8_t *data, size_t size)
@@ -271,9 +273,11 @@ void store_save(const uint8_t *flash_ptr, const uint8_t *data, size_t size)
 
   store_erase(flash_ptr, size);
 
+  bq24072_set_inhibit(true);
   OSPI_DisableMemoryMappedMode();
   OSPI_Program(save_address, data, size);
   OSPI_EnableMemoryMappedMode();
+  bq24072_set_inhibit(false);
 }
 
 void boot_magic_set(uint32_t magic)
@@ -302,7 +306,7 @@ void wdog_refresh()
 {
   if (wdog_enabled) {
     HAL_WWDG_Refresh(&hwwdg1);
-    if ((SCB->ICSR & SCB_ICSR_VECTACTIVE_Msk) == 0U) {
+    if ((SCB->ICSR & SCB_ICSR_VECTACTIVE_Msk) == 0U && (__get_PRIMASK() == 0U)) {
       bq24072_poll_if_due();
     }
   }
@@ -498,21 +502,20 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI|RCC_OSCILLATORTYPE_LSI|RCC_OSCILLATORTYPE_LSE;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI|RCC_OSCILLATORTYPE_LSE;
   RCC_OscInitStruct.LSEState = RCC_LSE_ON;
   RCC_OscInitStruct.HSIState = RCC_HSI_DIV1;
   RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
-  RCC_OscInitStruct.LSIState = RCC_LSI_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
-  /* Stock 280 MHz CPU (0% OC) + 93.33 MHz OSPI via PLL1Q=6 (or 64 MHz CLKP if EXTFLASH_SAFE_64MHZ=1) */
+  /* Stock 280 MHz CPU (0% OC) + 80.0 MHz OSPI via PLL1Q=7 (in-spec <=84 MHz for MX25U51245G dummy=6) */
   RCC_OscInitStruct.PLL.PLLM = 16;
   RCC_OscInitStruct.PLL.PLLN = 140;
   RCC_OscInitStruct.PLL.PLLP = 2;
 #if defined(EXTFLASH_SAFE_64MHZ) && (EXTFLASH_SAFE_64MHZ == 1)
   RCC_OscInitStruct.PLL.PLLQ = 2;
 #else
-  RCC_OscInitStruct.PLL.PLLQ = 6; // 560 MHz / 6 = 93.33 MHz OSPI
+  RCC_OscInitStruct.PLL.PLLQ = 7; // 560 MHz / 7 = 80.0 MHz OSPI (MX25U51245G dummy=6 rated <=84 MHz)
 #endif
   RCC_OscInitStruct.PLL.PLLR = 2;
   RCC_OscInitStruct.PLL.PLLRGE = RCC_PLL1VCIRANGE_2;
@@ -565,7 +568,7 @@ void SystemClock_Config(void)
 #if defined(EXTFLASH_SAFE_64MHZ) && (EXTFLASH_SAFE_64MHZ == 1)
   PeriphClkInitStruct.OspiClockSelection = RCC_OSPICLKSOURCE_CLKP;
 #else
-  /* Always use PLL1Q for OSPI (93.33 MHz @ stock 280 MHz CPU, +45.8% XIP speed, 0% CPU OC) */
+  /* Use PLL1Q for OSPI (80.0 MHz @ stock 280 MHz CPU, <=84 MHz MX25U51245G dummy=6 spec, 0% CPU OC) */
   PeriphClkInitStruct.OspiClockSelection = RCC_OSPICLKSOURCE_PLL;
 #endif
   PeriphClkInitStruct.CkperClockSelection = RCC_CLKPSOURCE_HSI;
@@ -615,10 +618,10 @@ static void MX_ADC1_Init(void)
   /** Common config
   */
   hadc1.Instance = ADC1;
-  hadc1.Init.ClockPrescaler = ADC_CLOCK_ASYNC_DIV4; /* CLKP 64 MHz / 4 = 16 MHz (valid at VOS0..VOS3) */
+  hadc1.Init.ClockPrescaler = ADC_CLOCK_ASYNC_DIV4; /* CLKP 64 MHz / 4 = 16 MHz (valid at VOS0..VOS3; matches stock Zelda) */
   hadc1.Init.Resolution = ADC_RESOLUTION_16B;
   hadc1.Init.ScanConvMode = ADC_SCAN_DISABLE;
-  hadc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+  hadc1.Init.EOCSelection = ADC_EOC_SEQ_CONV; /* Matches stock Zelda ADC2 config */
   hadc1.Init.LowPowerAutoWait = DISABLE;
   hadc1.Init.ContinuousConvMode = DISABLE;
   hadc1.Init.NbrOfConversion = 1;
@@ -628,7 +631,11 @@ static void MX_ADC1_Init(void)
   hadc1.Init.ConversionDataManagement = ADC_CONVERSIONDATA_DR;
   hadc1.Init.Overrun = ADC_OVR_DATA_PRESERVED;
   hadc1.Init.LeftBitShift = ADC_LEFTBITSHIFT_NONE;
-  hadc1.Init.OversamplingMode = DISABLE;
+  hadc1.Init.OversamplingMode = ENABLE;
+  hadc1.Init.Oversampling.Ratio = 64; /* ~6.55 ms settled hardware average (<1 frame); matches stock Zelda divider settling */
+  hadc1.Init.Oversampling.RightBitShift = ADC_RIGHTBITSHIFT_6;
+  hadc1.Init.Oversampling.TriggeredMode = ADC_TRIGGEREDMODE_SINGLE_TRIGGER;
+  hadc1.Init.Oversampling.OversamplingStopReset = ADC_REGOVERSAMPLING_RESUMED_MODE;
   if (HAL_ADC_Init(&hadc1) != HAL_OK)
   {
     Error_Handler();
@@ -644,7 +651,7 @@ static void MX_ADC1_Init(void)
   */
   sConfig.Channel = ADC_CHANNEL_4;
   sConfig.Rank = ADC_REGULAR_RANK_1;
-  sConfig.SamplingTime = ADC_SAMPLETIME_1CYCLE_5;
+  sConfig.SamplingTime = ADC_SAMPLETIME_810CYCLES_5; /* Matches stock Zelda: 810.5 ADC cycles on high-Z PC4 divider */
   sConfig.SingleDiff = ADC_SINGLE_ENDED;
   sConfig.OffsetNumber = ADC_OFFSET_NONE;
   sConfig.Offset = 0;
@@ -654,7 +661,11 @@ static void MX_ADC1_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN ADC1_Init 2 */
-
+  /* Offset self-calibration matching stock Zelda firmware (0x08001ad2: ADC_CALIB_OFFSET, ADC_SINGLE_ENDED) */
+  if (HAL_ADCEx_Calibration_Start(&hadc1, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED) != HAL_OK)
+  {
+    Error_Handler();
+  }
   /* USER CODE END ADC1_Init 2 */
 
 }
@@ -837,7 +848,7 @@ static void MX_OCTOSPI1_Init(void)
   hospi1.Init.DualQuad = HAL_OSPI_DUALQUAD_DISABLE;
   hospi1.Init.MemoryType = HAL_OSPI_MEMTYPE_MACRONIX;
   hospi1.Init.DeviceSize = 28;
-  hospi1.Init.ChipSelectHighTime = 2;
+  hospi1.Init.ChipSelectHighTime = 3; /* >= 37.5 ns @ 80 MHz (exceeds MX25U51245G 30 ns write->RDSR tSHSL) */
   hospi1.Init.FreeRunningClock = HAL_OSPI_FREERUNCLK_DISABLE;
   hospi1.Init.ClockMode = HAL_OSPI_CLOCK_MODE_0;
   hospi1.Init.WrapSize = HAL_OSPI_WRAP_NOT_SUPPORTED;

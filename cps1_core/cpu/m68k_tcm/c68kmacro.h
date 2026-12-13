@@ -65,6 +65,133 @@
 #define READSX_IMM_16()			(INT32)(*(INT16 *)PC)
 #define READSX_IMM_32()			MAKE_INT_32(READ_IMM_32())
 
+static inline UINT32 c68k_swap_words32(UINT32 w) {
+    return (w << 16) | (w >> 16);
+}
+
+#ifdef C68K_BUS_MVS
+static C68K_ITCM_FN __attribute__((noinline))
+UINT8 c68k_fast_read8(c68k_struc *CPU, UINT32 a) {
+    a &= 0x00ffffffu;
+    if (__builtin_expect((a & 0x00f00000u) == 0x00100000u, 1))
+        return CPU->fast_wram[(a & 0xffffu) ^ 1u];
+    if (__builtin_expect(a < 0x00100000u, 1)) {
+        if (__builtin_expect(a < 0x80u, 0))
+            return CPU->fast_vec_rom[a ^ 1u];
+        if (a < CPU->fast_rom_size)
+            return CPU->fast_rom[a ^ 1u];
+        return CPU->Read_Byte(a);
+    }
+    if ((a & 0x00f00000u) == 0x00200000u) {
+        UINT32 off = a & 0xfffffu;
+        if (__builtin_expect(CPU->fast_bank != NULL && off < CPU->fast_bank_size, 1))
+            return CPU->fast_bank[off ^ 1u];
+        return CPU->Read_Byte(a);
+    }
+    if ((a & 0x00f00000u) == 0x00c00000u)
+        return CPU->fast_bios[(a & 0x1ffffu) ^ 1u];
+    return CPU->Read_Byte(a);
+}
+static C68K_ITCM_FN __attribute__((noinline))
+UINT16 c68k_fast_read16(c68k_struc *CPU, UINT32 a) {
+    a &= 0x00fffffeu;
+    if (__builtin_expect((a & 0x00f00000u) == 0x00100000u, 1))
+        return *(const UINT16 *)(CPU->fast_wram + (a & 0xffffu));
+    if (__builtin_expect(a < 0x00100000u, 1)) {
+        if (__builtin_expect(a < 0x80u, 0))
+            return *(const UINT16 *)(CPU->fast_vec_rom + a);
+        if (a < CPU->fast_rom_size)
+            return *(const UINT16 *)(CPU->fast_rom + a);
+        return CPU->Read_Word(a);
+    }
+    if ((a & 0x00f00000u) == 0x00200000u) {
+        UINT32 off = a & 0xfffffu;
+        if (__builtin_expect(CPU->fast_bank != NULL && off < CPU->fast_bank_size, 1))
+            return *(const UINT16 *)(CPU->fast_bank + off);
+        return CPU->Read_Word(a);
+    }
+    if ((a & 0x00f00000u) == 0x00c00000u)
+        return *(const UINT16 *)(CPU->fast_bios + (a & 0x1ffffu));
+    return CPU->Read_Word(a);
+}
+static C68K_ITCM_FN __attribute__((noinline))
+UINT32 c68k_fast_read32(c68k_struc *CPU, UINT32 a) {
+    a &= 0x00fffffeu;
+    if (__builtin_expect((a & 0x00f00000u) == 0x00100000u, 1)) {
+        UINT32 off = a & 0xffffu;
+        if (__builtin_expect((off & 3u) == 0u, 1))
+            return c68k_swap_words32(*(const UINT32 *)(CPU->fast_wram + off));
+        return ((UINT32)*(const UINT16 *)(CPU->fast_wram + off) << 16)
+             | *(const UINT16 *)(CPU->fast_wram + ((off + 2u) & 0xffffu));
+    }
+    if (__builtin_expect(a >= 0x80u && a + 2u < CPU->fast_rom_size && a < 0x000ffffcu, 1)) {
+        if (__builtin_expect((a & 3u) == 0u, 1))
+            return c68k_swap_words32(*(const UINT32 *)(CPU->fast_rom + a));
+        return ((UINT32)*(const UINT16 *)(CPU->fast_rom + a) << 16)
+             | *(const UINT16 *)(CPU->fast_rom + a + 2u);
+    }
+    if ((a & 0x00f00000u) == 0x00200000u && CPU->fast_bank != NULL) {
+        UINT32 off = a & 0xfffffu;
+        if (__builtin_expect(off + 2u < CPU->fast_bank_size, 1)) {
+            if (__builtin_expect((off & 3u) == 0u, 1))
+                return c68k_swap_words32(*(const UINT32 *)(CPU->fast_bank + off));
+            return ((UINT32)*(const UINT16 *)(CPU->fast_bank + off) << 16)
+                 | *(const UINT16 *)(CPU->fast_bank + off + 2u);
+        }
+    }
+    return ((UINT32)c68k_fast_read16(CPU, a) << 16) | c68k_fast_read16(CPU, a + 2u);
+}
+static C68K_ITCM_FN __attribute__((noinline))
+void c68k_fast_write8(c68k_struc *CPU, UINT32 a, UINT8 d) {
+    a &= 0x00ffffffu;
+    if (__builtin_expect((a & 0x00f00000u) == 0x00100000u, 1)) {
+        CPU->fast_wram[(a & 0xffffu) ^ 1u] = d;
+        return;
+    }
+    CPU->Write_Byte(a, d);
+}
+static C68K_ITCM_FN __attribute__((noinline))
+void c68k_fast_write16(c68k_struc *CPU, UINT32 a, UINT16 d) {
+    a &= 0x00fffffeu;
+    if (__builtin_expect((a & 0x00f00000u) == 0x00100000u, 1)) {
+        *(UINT16 *)(CPU->fast_wram + (a & 0xffffu)) = d;
+        return;
+    }
+    CPU->Write_Word(a, d);
+}
+static C68K_ITCM_FN __attribute__((noinline))
+void c68k_fast_write32(c68k_struc *CPU, UINT32 a, UINT32 d) {
+    a &= 0x00fffffeu;
+    if (__builtin_expect((a & 0x00f00000u) == 0x00100000u, 1)) {
+        UINT32 off = a & 0xffffu;
+        if (__builtin_expect((off & 3u) == 0u, 1)) {
+            *(UINT32 *)(CPU->fast_wram + off) = c68k_swap_words32(d);
+            return;
+        }
+        *(UINT16 *)(CPU->fast_wram + off) = (UINT16)(d >> 16);
+        *(UINT16 *)(CPU->fast_wram + ((off + 2u) & 0xffffu)) = (UINT16)d;
+        return;
+    }
+    c68k_fast_write16(CPU, a, (UINT16)(d >> 16));
+    c68k_fast_write16(CPU, a + 2u, (UINT16)d);
+}
+static C68K_ITCM_FN __attribute__((noinline))
+void c68k_fast_write32pd(c68k_struc *CPU, UINT32 a, UINT32 d) {
+    a &= 0x00fffffeu;
+    if (__builtin_expect((a & 0x00f00000u) == 0x00100000u, 1)) {
+        UINT32 off = a & 0xffffu;
+        if (__builtin_expect((off & 3u) == 0u, 1)) {
+            *(UINT32 *)(CPU->fast_wram + off) = c68k_swap_words32(d);
+            return;
+        }
+        *(UINT16 *)(CPU->fast_wram + ((off + 2u) & 0xffffu)) = (UINT16)d;
+        *(UINT16 *)(CPU->fast_wram + off) = (UINT16)(d >> 16);
+        return;
+    }
+    c68k_fast_write16(CPU, a + 2u, (UINT16)d);
+    c68k_fast_write16(CPU, a, (UINT16)(d >> 16));
+}
+#else /* CPS1 fast bus */
 static C68K_ITCM_FN __attribute__((noinline))
 UINT8 c68k_fast_read8(c68k_struc *CPU, UINT32 a) {
     a &= 0x00ffffffu;
@@ -89,6 +216,27 @@ UINT16 c68k_fast_read16(c68k_struc *CPU, UINT32 a) {
 }
 static C68K_ITCM_FN __attribute__((noinline))
 UINT32 c68k_fast_read32(c68k_struc *CPU, UINT32 a) {
+    a &= 0x00fffffeu;
+    if (__builtin_expect(a >= 0xff0000u, 1)) {
+        UINT32 off = a & 0xffffu;
+        if (__builtin_expect((off & 3u) == 0u, 1))
+            return c68k_swap_words32(*(const UINT32 *)(CPU->fast_wram + off));
+        return ((UINT32)*(const UINT16 *)(CPU->fast_wram + off) << 16)
+             | *(const UINT16 *)(CPU->fast_wram + ((off + 2u) & 0xffffu));
+    }
+    if (__builtin_expect(a + 2u < CPU->fast_rom_size, 1)) {
+        if (__builtin_expect((a & 3u) == 0u, 1))
+            return c68k_swap_words32(*(const UINT32 *)(CPU->fast_rom + a));
+        return ((UINT32)*(const UINT16 *)(CPU->fast_rom + a) << 16)
+             | *(const UINT16 *)(CPU->fast_rom + a + 2u);
+    }
+    if ((a - 0x900000u) < 0x2fffdu) {
+        UINT32 off = a - 0x900000u;
+        if (__builtin_expect((off & 3u) == 0u, 1))
+            return c68k_swap_words32(*(const UINT32 *)(CPU->fast_gfxram + off));
+        return ((UINT32)*(const UINT16 *)(CPU->fast_gfxram + off) << 16)
+             | *(const UINT16 *)(CPU->fast_gfxram + off + 2u);
+    }
     return ((UINT32)c68k_fast_read16(CPU, a) << 16) | c68k_fast_read16(CPU, a + 2u);
 }
 static C68K_ITCM_FN __attribute__((noinline))
@@ -119,14 +267,47 @@ void c68k_fast_write16(c68k_struc *CPU, UINT32 a, UINT16 d) {
 }
 static C68K_ITCM_FN __attribute__((noinline))
 void c68k_fast_write32(c68k_struc *CPU, UINT32 a, UINT32 d) {
+    a &= 0x00fffffeu;
+    if (__builtin_expect(a >= 0xff0000u, 1)) {
+        UINT32 off = a & 0xffffu;
+        if (__builtin_expect((off & 3u) == 0u, 1)) {
+            *(UINT32 *)(CPU->fast_wram + off) = c68k_swap_words32(d);
+            return;
+        }
+        *(UINT16 *)(CPU->fast_wram + off) = (UINT16)(d >> 16);
+        *(UINT16 *)(CPU->fast_wram + ((off + 2u) & 0xffffu)) = (UINT16)d;
+        return;
+    }
+    if (__builtin_expect((a - 0x900000u) < 0x2fffdu, 1)) {
+        UINT32 off = a - 0x900000u;
+        if (__builtin_expect((off & 3u) == 0u, 1)) {
+            *(UINT32 *)(CPU->fast_gfxram + off) = c68k_swap_words32(d);
+            return;
+        }
+        *(UINT16 *)(CPU->fast_gfxram + off) = (UINT16)(d >> 16);
+        *(UINT16 *)(CPU->fast_gfxram + off + 2u) = (UINT16)d;
+        return;
+    }
     c68k_fast_write16(CPU, a, (UINT16)(d >> 16));
     c68k_fast_write16(CPU, a + 2u, (UINT16)d);
 }
 static C68K_ITCM_FN __attribute__((noinline))
 void c68k_fast_write32pd(c68k_struc *CPU, UINT32 a, UINT32 d) {
+    a &= 0x00fffffeu;
+    if (__builtin_expect(a >= 0xff0000u, 1)) {
+        UINT32 off = a & 0xffffu;
+        if (__builtin_expect((off & 3u) == 0u, 1)) {
+            *(UINT32 *)(CPU->fast_wram + off) = c68k_swap_words32(d);
+            return;
+        }
+        *(UINT16 *)(CPU->fast_wram + ((off + 2u) & 0xffffu)) = (UINT16)d;
+        *(UINT16 *)(CPU->fast_wram + off) = (UINT16)(d >> 16);
+        return;
+    }
     c68k_fast_write16(CPU, a + 2u, (UINT16)d);
     c68k_fast_write16(CPU, a, (UINT16)(d >> 16));
 }
+#endif /* C68K_BUS_MVS */
 #define READ_MEM_8(A)			c68k_fast_read8(CPU, (A))
 #define READ_MEM_16(A)			c68k_fast_read16(CPU, (A))
 #define READ_MEM_32(A)			c68k_fast_read32(CPU, (A))

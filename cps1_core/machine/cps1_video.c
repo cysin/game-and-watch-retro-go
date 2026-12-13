@@ -58,9 +58,9 @@
 
 #define cps_port(off)        (cps1_output[((off) & 0xfeu) >> 1])
 
-/* ---- DTCM hot buffers (18,432 B total) ---- */
+/* ---- DTCM hot buffers (30,720 B total: pal565 + strip + Tier-2 tile cache tags) ---- */
 static uint16_t cps1_pal565[6 * 32 * 16] VID_DTCM_VAR;
-static uint16_t cps1_strip[STRIP_H * CPS1_VIS_W] VID_DTCM_VAR;
+static uint16_t cps1_strip[STRIP_H * CPS1_VIS_W] VID_DTCM_VAR __attribute__((aligned(16)));
 
 /* ---- AXI SRAM cold/medium state ---- */
 static uint16_t cps1_old_pal[6 * 32 * 16];
@@ -96,6 +96,13 @@ static const uint16_t *gfx_penmask;
 static const uint8_t  *gfx_pool;
 static const uint8_t  *stars_rom;
 static uint32_t        gfx_num_blocks;
+static uint16_t        s1_start, s1_end;
+static uint16_t        s2_start, s2_end;
+static uint16_t        s3_start, s3_end;
+static uint32_t        obj_min_blk;
+static uint32_t        obj_s1_lo, obj_s1_hi;
+static uint32_t        obj_s3_lo, obj_s3_hi;
+static uint8_t         obj_mask_scroll;
 static uint8_t         gfx_is_tier2;
 static uint8_t         gfx_is_lz;
 static uint8_t         has_stars;
@@ -110,7 +117,7 @@ typedef struct {
     uint8_t  pad[3];
 } tc_set_t;
 
-static tc_set_t tc_meta[TC_MAX_SETS];
+static tc_set_t tc_meta[TC_MAX_SETS] VID_DTCM_VAR;
 static uint8_t *tc_data;
 static uint32_t tc_set_mask;
 static uint32_t tc_hits;
@@ -178,6 +185,10 @@ void cps1_video_init(uint8_t *tile_cache_mem, uint32_t tile_cache_bytes)
                      : NULL;
     gfx_pool       = cps1_xip_base + cps1_hdr->gfx_pool_offset;
     gfx_num_blocks = cps1_hdr->gfx_num_blocks;
+    if (cps1_hdr->gfx_limit != 0u) {
+        uint32_t lim_blks = (cps1_hdr->gfx_limit + 1u) >> 7;
+        if (lim_blks < gfx_num_blocks) gfx_num_blocks = lim_blks;
+    }
     hdr_flags      = cps1_hdr->flags;
     gfx_is_lz      = (hdr_flags & CPS1X_FLAG_TIER2_LZ) ? 1u : 0u;
     gfx_is_tier2   = (hdr_flags & (CPS1X_FLAG_TIER2_RLE | CPS1X_FLAG_TIER2_LZ)) ? 1u : 0u;
@@ -186,6 +197,27 @@ void cps1_video_init(uint8_t *tile_cache_mem, uint32_t tile_cache_bytes)
     bank_s1        = cps1_hdr->bank_scroll1;
     bank_s2        = cps1_hdr->bank_scroll2;
     bank_s3        = cps1_hdr->bank_scroll3;
+
+    /* Per-layer valid tile code ranges & OBJ masking (exact NJEMU vidhrdw.c logic) */
+    s1_start = cps1_hdr->scroll1_start;
+    s1_end   = cps1_hdr->scroll1_end;
+    s2_start = cps1_hdr->scroll2_start;
+    s2_end   = cps1_hdr->scroll2_end;
+    s3_start = cps1_hdr->scroll3_start;
+    s3_end   = cps1_hdr->scroll3_end;
+
+    obj_min_blk     = has_stars ? (0x10000u >> 7) : 0u;
+    /* Pang3 and synthetic test ROMs span all three layers from 0x0000: skip OBJ masking */
+    obj_mask_scroll = !(s1_start == 0u && s2_start == 0u && s3_start == 0u);
+    {
+        uint32_t b1 = (uint32_t)bank_s1 << 15;
+        obj_s1_lo = ((b1 + (uint32_t)s1_start) << 6) >> 7;
+        obj_s1_hi = (((b1 + (uint32_t)s1_end) << 6) | 0x3ffu) >> 7;
+
+        uint32_t b3 = (uint32_t)bank_s3 << 12;
+        obj_s3_lo = ((b3 + (uint32_t)s3_start) << 9) >> 7;
+        obj_s3_hi = (((b3 + (uint32_t)s3_end) << 9) | 0x1ffu) >> 7;
+    }
 
     /* Configure 2-way set-associative Tier-2 tile cache (power-of-2 sets, 256 B per set) */
     tc_data     = NULL;
@@ -309,27 +341,57 @@ const uint32_t *cps1_get_block(uint32_t block_idx, uint32_t *out_attr)
 static VID_ITCM_FN __attribute__((noinline))
 void blit_8px_opaque(uint16_t *dst, uint32_t dw, const uint16_t *pal)
 {
-    dst[0] = pal[dw & 0xfu];
-    dst[1] = pal[(dw >> 4) & 0xfu];
-    dst[2] = pal[(dw >> 8) & 0xfu];
-    dst[3] = pal[(dw >> 12) & 0xfu];
-    dst[4] = pal[(dw >> 16) & 0xfu];
-    dst[5] = pal[(dw >> 20) & 0xfu];
-    dst[6] = pal[(dw >> 24) & 0xfu];
-    dst[7] = pal[dw >> 28];
+    uint32_t p0 = pal[dw & 0xfu];
+    uint32_t p1 = pal[(dw >> 4) & 0xfu];
+    uint32_t p2 = pal[(dw >> 8) & 0xfu];
+    uint32_t p3 = pal[(dw >> 12) & 0xfu];
+    uint32_t p4 = pal[(dw >> 16) & 0xfu];
+    uint32_t p5 = pal[(dw >> 20) & 0xfu];
+    uint32_t p6 = pal[(dw >> 24) & 0xfu];
+    uint32_t p7 = pal[dw >> 28];
+
+    if (__builtin_expect(((uintptr_t)dst & 3u) == 0u, 1)) {
+        uint32_t *d32 = (uint32_t *)dst;
+        d32[0] = p0 | (p1 << 16);
+        d32[1] = p2 | (p3 << 16);
+        d32[2] = p4 | (p5 << 16);
+        d32[3] = p6 | (p7 << 16);
+    } else {
+        dst[0] = (uint16_t)p0;
+        uint32_t *d32 = (uint32_t *)(dst + 1);
+        d32[0] = p1 | (p2 << 16);
+        d32[1] = p3 | (p4 << 16);
+        d32[2] = p5 | (p6 << 16);
+        dst[7] = (uint16_t)p7;
+    }
 }
 
 static VID_ITCM_FN __attribute__((noinline))
 void blit_8px_opaque_fx(uint16_t *dst, uint32_t dw, const uint16_t *pal)
 {
-    dst[7] = pal[dw & 0xfu];
-    dst[6] = pal[(dw >> 4) & 0xfu];
-    dst[5] = pal[(dw >> 8) & 0xfu];
-    dst[4] = pal[(dw >> 12) & 0xfu];
-    dst[3] = pal[(dw >> 16) & 0xfu];
-    dst[2] = pal[(dw >> 20) & 0xfu];
-    dst[1] = pal[(dw >> 24) & 0xfu];
-    dst[0] = pal[dw >> 28];
+    uint32_t p7 = pal[dw & 0xfu];
+    uint32_t p6 = pal[(dw >> 4) & 0xfu];
+    uint32_t p5 = pal[(dw >> 8) & 0xfu];
+    uint32_t p4 = pal[(dw >> 12) & 0xfu];
+    uint32_t p3 = pal[(dw >> 16) & 0xfu];
+    uint32_t p2 = pal[(dw >> 20) & 0xfu];
+    uint32_t p1 = pal[(dw >> 24) & 0xfu];
+    uint32_t p0 = pal[dw >> 28];
+
+    if (__builtin_expect(((uintptr_t)dst & 3u) == 0u, 1)) {
+        uint32_t *d32 = (uint32_t *)dst;
+        d32[0] = p0 | (p1 << 16);
+        d32[1] = p2 | (p3 << 16);
+        d32[2] = p4 | (p5 << 16);
+        d32[3] = p6 | (p7 << 16);
+    } else {
+        dst[0] = (uint16_t)p0;
+        uint32_t *d32 = (uint32_t *)(dst + 1);
+        d32[0] = p1 | (p2 << 16);
+        d32[1] = p3 | (p4 << 16);
+        d32[2] = p5 | (p6 << 16);
+        dst[7] = (uint16_t)p7;
+    }
 }
 
 static VID_ITCM_FN __attribute__((noinline))
@@ -476,6 +538,7 @@ void strip_render_scroll1(int32_t strip_y0, const uint16_t *s1_ram,
             uint32_t offs  = ((row_m & 0x1fu) + ((col_m & 0x3fu) << 5) + ((row_m & 0x20u) << 6)) << 1;
             uint32_t gfxset = (offs >> 6) & 1u;
             uint32_t code   = s1_ram[offs];
+            if (code == 0x20u || code < (uint32_t)s1_start || code > (uint32_t)s1_end) continue;
             uint32_t blk    = (bank_base + code) >> 1;
 
             uint16_t attr   = s1_ram[offs + 1];
@@ -572,6 +635,11 @@ void strip_render_scroll2(int32_t strip_y0, const uint16_t *s2_ram,
                 uint32_t col_m = (uint32_t)(logical_col + x);
                 uint32_t offs  = ((row_m & 0x0fu) + ((col_m & 0x3fu) << 4) + ((row_m & 0x30u) << 6)) << 1;
                 uint32_t code  = s2_ram[offs];
+                if (code < (uint32_t)s2_start || code > (uint32_t)s2_end) {
+                    if (!((hdr_flags & CPS1X_FLAG_KLUDGE_MERCS) && code >= 0x5400u && code <= 0x5bffu)) {
+                        continue;
+                    }
+                }
                 uint32_t blk   = bank_base + code;
 
                 uint16_t attr  = s2_ram[offs + 1];
@@ -668,6 +736,11 @@ void strip_render_scroll3(int32_t strip_y0, const uint16_t *s3_ram,
             uint32_t offs  = ((row_m & 0x07u) + ((col_m & 0x3fu) << 3) + ((row_m & 0x38u) << 6)) << 1;
             uint32_t code  = s3_ram[offs];
             if (kludge_3w && code < 0x0e00u) code += 0x1000u;
+            if (code < (uint32_t)s3_start || code > (uint32_t)s3_end) {
+                if (!((hdr_flags & CPS1X_FLAG_KLUDGE_MERCS) && code >= 0x1700u && code <= 0x17ffu)) {
+                    continue;
+                }
+            }
 
             uint16_t attr  = s3_ram[offs + 1];
             uint16_t inv_m = 0;
@@ -758,6 +831,17 @@ void strip_render_scroll3(int32_t strip_y0, const uint16_t *s3_ram,
     }
 }
 
+static inline int obj_code_is_blank(uint32_t code)
+{
+    if (code < obj_min_blk || code >= gfx_num_blocks) return 1;
+    if (obj_mask_scroll) {
+        if (code >= obj_s1_lo && code <= obj_s1_hi) return 1;
+        if (code >= obj_s3_lo && code <= obj_s3_hi) return 1;
+        if ((hdr_flags & CPS1X_FLAG_KLUDGE_MERCS) && code >= 0x5c00u && code <= 0x5fffu) return 1;
+    }
+    return CPS1_MAP_ATTR(gfx_map[code]) == CPS1_BLK_BLANK;
+}
+
 static void prepare_flat_objects(void)
 {
     flat_obj_count = 0;
@@ -772,8 +856,10 @@ static void prepare_flat_objects(void)
         else if (hdr_flags & CPS1X_FLAG_KLUDGE_GHOULS) { if (code >= 0x1000u) code += 0x4000u; }
         else if (hdr_flags & CPS1X_FLAG_KLUDGE_3WOND)  { if (code >= 0x2a00u) code += 0x4000u; }
 
+        if (code >= gfx_num_blocks) continue;
+
         if (!(attr & 0xff00u)) {
-            if (code >= gfx_num_blocks || CPS1_MAP_ATTR(gfx_map[code]) == CPS1_BLK_BLANK) continue;
+            if (obj_code_is_blank(code)) continue;
             int32_t fx = sx & 0x1ff; if (fx >= 448) fx -= 512;
             int32_t fy = sy & 0x1ff; if (fy >= 240) fy -= 512;
             if (fx + 16 <= CPS1_VISIBLE_X0 || fx >= CPS1_VISIBLE_X0 + CPS1_VIS_W) continue;
@@ -791,7 +877,7 @@ static void prepare_flat_objects(void)
         for (int32_t ty = 0; ty <= ny; ty++) {
             for (int32_t tx = 0; tx <= nx; tx++) {
                 uint32_t ncode = (code & ~0xfu) + ((code + (uint32_t)tx) & 0xfu) + ((uint32_t)ty << 4);
-                if (ncode >= gfx_num_blocks || CPS1_MAP_ATTR(gfx_map[ncode]) == CPS1_BLK_BLANK) continue;
+                if (obj_code_is_blank(ncode)) continue;
                 int32_t nsx = (attr & 0x20u) ? (sx + ((nx - tx) << 4)) : (sx + (tx << 4));
                 int32_t nsy = (attr & 0x40u) ? (sy + ((ny - ty) << 4)) : (sy + (ty << 4));
                 int32_t fx = nsx & 0x1ff; if (fx >= 448) fx -= 512;

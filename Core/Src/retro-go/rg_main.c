@@ -14,6 +14,8 @@
 #include "gw_lcd.h"
 #include "gw_buttons.h"
 #include "gw_flash.h"
+#include "bq24072.h"
+#include "gw_power.h"
 #include "common.h"
 #include "rg_rtc.h"
 #include "rg_i18n.h"
@@ -263,6 +265,34 @@ static bool debug_menu_debug_cr_cb(odroid_dialog_choice_t *option, odroid_dialog
     return event == ODROID_DIALOG_ENTER;
 }
 
+static bool debug_menu_batt_adc_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+{
+    (void)repeat;
+    bq24072_request_poll();
+    snprintf(option->value, 24, "%u/%u", (unsigned)bq24072_get_raw_adc(), (unsigned)bq24072_get_ema_adc());
+    return event == ODROID_DIALOG_ENTER;
+}
+
+static bool debug_menu_batt_mv_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+{
+    (void)repeat;
+    snprintf(option->value, 24, "%lumV %d/%d%%",
+             (unsigned long)bq24072_get_millivolts(),
+             bq24072_get_percent(),
+             bq24072_get_percent_filtered());
+    return event == ODROID_DIALOG_ENTER;
+}
+
+static bool debug_menu_batt_state_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+{
+    (void)repeat;
+    static const char * const st_names[] = { "MISS", "CHG", "DIS", "FULL" };
+    bq24072_state_t st = bq24072_get_state();
+    const char *s = (st <= BQ24072_STATE_FULL) ? st_names[st] : "?";
+    snprintf(option->value, 24, "%s #%lu", s, (unsigned long)bq24072_get_poll_count());
+    return event == ODROID_DIALOG_ENTER;
+}
+
 static void handle_debug_menu()
 {
     uint8_t jedec_id[3];
@@ -276,6 +306,11 @@ static void handle_debug_menu()
     char dbgmcu_cr_str[16];
     char dbgmcu_clock_str[16];
     char multisync_debug_str[16];
+    char batt_adc_str[24];
+    char batt_mv_str[24];
+    char batt_st_str[24];
+
+    bq24072_request_poll();
 
     // Read jedec id and status register from the external flash
     OSPI_DisableMemoryMappedMode();
@@ -297,10 +332,13 @@ static void handle_debug_menu()
             {-1, curr_lang->s_Flash_CR, (char *)config_str, 0, NULL},
             {-1, curr_lang->s_Smallest_erase, erase_size_str, 0, NULL},
             ODROID_DIALOG_CHOICE_SEPARATOR,
+            {-1, "Batt Raw/EMA", batt_adc_str, 0, debug_menu_batt_adc_cb},
+            {-1, "Batt PC4/Pct", batt_mv_str, 0, debug_menu_batt_mv_cb},
+            {-1, "Batt State", batt_st_str, 0, debug_menu_batt_state_cb},
+            ODROID_DIALOG_CHOICE_SEPARATOR,
             {-1, curr_lang->s_DBGMCU_IDCODE, dbgmcu_id_str, 0, NULL},
             {-1, curr_lang->s_DBGMCU_CR, dbgmcu_cr_str, 0, debug_menu_debug_cr_cb},
             {1, curr_lang->s_DBGMCU_clock, dbgmcu_clock_str, 1, debug_menu_debug_clock_cb},
-            ODROID_DIALOG_CHOICE_SEPARATOR,
             {1, curr_lang->s_Multisync_debug, multisync_debug_str, 1, debug_menu_multisync_debug_cb},
             ODROID_DIALOG_CHOICE_SEPARATOR,
             {0, curr_lang->s_Close, "", 1, NULL},
@@ -572,7 +610,7 @@ void retro_loop()
                 handle_system_menu();
                 njemu_input_init(&in, true);
             } else if (k == GW_BTN_TIME) {
-                njemu_show_help_overlay(false, false, &gui_redraw_callback);
+                njemu_show_help_overlay(false, EMU_ID_UNKNOWN, &gui_redraw_callback);
                 njemu_input_init(&in, true);
             } else if (k == GW_BTN_PAUSE) {
                 /* NJEMU 1-Tap Quick-Resume last played game! */
@@ -716,7 +754,7 @@ void app_logo()
 
 void app_sleep_logo()
 {
-    for (int i = 10; i <= 100; i+=2)
+    for (int i = 10; i <= 100; i += 4)
     {
         lcd_sleep_while_swap_pending();
         odroid_overlay_draw_fill_rect(0, 0, ODROID_SCREEN_WIDTH, ODROID_SCREEN_HEIGHT, curr_colors->bg_c);
@@ -728,7 +766,11 @@ void app_sleep_logo()
 
         lcd_swap();
         wdog_refresh();
-        HAL_Delay(i / 10);
+        uint32_t wait_ms = (uint32_t)(i / 10);
+        uint32_t t0 = HAL_GetTick();
+        while ((HAL_GetTick() - t0) < wait_ms) {
+            __WFI();
+        }
     }
 }
 
@@ -742,6 +784,10 @@ void app_main(uint8_t boot_mode)
     app_check_data_loop();
     emulators_init();
 
+    /* Register sleep hook & debug clock BEFORE standby wake-to-game path */
+    odroid_system_set_sleep_hook(&sleep_hook_callback);
+    update_debug_clock();
+
     if (boot_mode != 2) {
         app_logo();
 #if DISABLE_SPLASH_SCREEN == 0
@@ -750,11 +796,11 @@ void app_main(uint8_t boot_mode)
     }
 
     // Start the previously running emulator directly if it's a valid pointer.
-    // If the user holds down the TIME button during startup,start the retro-go
+    // If the user holds down the TIME button during startup, start the retro-go
     // gui instead of the last ROM as a fallback.
     retro_emulator_file_t *file = odroid_settings_StartupFile_get();
     if (emulator_is_file_valid(file) && ((GW_GetBootButtons() & B_TIME) == 0)) {
-        emulator_start(file, emu_file_has_save(file), true, 1);
+        emulator_start(file, emu_file_has_save(file), true, 0);
     }
     else
     {

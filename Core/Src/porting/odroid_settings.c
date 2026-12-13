@@ -121,6 +121,7 @@ static const persistent_config_t persistent_config_default = {
         { 0, 0 },
         { ODROID_DISPLAY_SCALING_CUSTOM, ODROID_DISPLAY_FILTER_SHARP },
         { ODROID_DISPLAY_SCALING_FULL,   ODROID_DISPLAY_FILTER_SHARP },
+        { ODROID_DISPLAY_SCALING_FULL,   ODROID_DISPLAY_FILTER_SHARP },
     },
     .rom = {{ 0 }},
 };
@@ -134,8 +135,15 @@ static inline rom_config_t *active_rom_cfg(void)
     return &persistent_config_ram.rom[ACTIVE_FILE->id];
 }
 
+static bool odroid_settings_inited = false;
+
 void odroid_settings_init(void)
 {
+    if (odroid_settings_inited) {
+        return;
+    }
+    odroid_settings_inited = true;
+
     memcpy(&persistent_config_ram, &persistent_config_flash, sizeof(persistent_config_t));
 
     if (persistent_config_ram.magic != CONFIG_MAGIC) {
@@ -211,7 +219,7 @@ void odroid_settings_rom_ensure_init(uint32_t rom_id, bool is_cps1, uint8_t cps1
     rc->nes_oc_mode = 0u;
 
     if (is_cps1) {
-        rc->video_cfg = cps1_default_disp & 3u;
+        rc->video_cfg = cps1_default_disp & 0x0Fu;
         if (!persistent_config_ram.cps1_z80_mute_skip) {
             rc->flags |= ROM_FLAG_AUDIO_ALT;
         }

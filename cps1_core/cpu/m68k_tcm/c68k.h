@@ -29,12 +29,49 @@ extern "C" {
 #define INT32  int32_t
 #endif
 
+#ifdef C68K_BUS_MVS
+#define C68K                   C68K_MVS
+#define C68k_Init              C68k_MVS_Init
+#define C68k_Reset             C68k_MVS_Reset
+#define C68k_Exec              C68k_MVS_Exec
+#define C68k_Set_IRQ           C68k_MVS_Set_IRQ
+#define C68k_Get_Reg           C68k_MVS_Get_Reg
+#define C68k_Set_Reg           C68k_MVS_Set_Reg
+#define C68k_Set_Fetch         C68k_MVS_Set_Fetch
+#define C68k_Set_Fast_CPS1_Bus C68k_MVS_Set_Fast_CPS1_Bus
+#define C68k_Set_Fast_MVS_Bus  C68k_MVS_Set_Fast_MVS_Bus
+#define C68k_Set_ReadB         C68k_MVS_Set_ReadB
+#define C68k_Set_ReadW         C68k_MVS_Set_ReadW
+#define C68k_Set_ReadB_PC_Relative C68k_MVS_Set_ReadB_PC_Relative
+#define C68k_Set_ReadW_PC_Relative C68k_MVS_Set_ReadW_PC_Relative
+#define C68k_Set_WriteB        C68k_MVS_Set_WriteB
+#define C68k_Set_WriteW        C68k_MVS_Set_WriteW
+#define C68k_Set_IRQ_Callback  C68k_MVS_Set_IRQ_Callback
+#define C68k_Set_Reset_Callback C68k_MVS_Set_Reset_Callback
+#endif
+
+#ifndef C68K_ITCM_FN
 #ifdef TARGET_GNW
+#ifdef C68K_BUS_MVS
+#define C68K_ITCM_FN  __attribute__((section(".itcm_mvs")))
+#else
 #define C68K_ITCM_FN  __attribute__((section(".itcm_emu")))
-#define C68K_DTCM_VAR __attribute__((section(".dtcm_emu")))
+#endif
 #else
 #define C68K_ITCM_FN
+#endif
+#endif
+
+#ifndef C68K_DTCM_VAR
+#ifdef TARGET_GNW
+#ifdef C68K_BUS_MVS
+#define C68K_DTCM_VAR __attribute__((section(".dtcm_mvs")))
+#else
+#define C68K_DTCM_VAR __attribute__((section(".dtcm_emu")))
+#endif
+#else
 #define C68K_DTCM_VAR
+#endif
 #endif
 
 #define C68K_ADR_BITS   24
@@ -117,11 +154,15 @@ typedef struct c68k_t {
     INT32  IRQState;
     INT32  ICount;
 
-    /* Fast direct pointers for CPS1 zero-call inlined memory bus */
-    const UINT8 *fast_rom;
+    /* Fast direct pointers for zero-call inlined memory bus (CPS1 or MVS) */
+    const UINT8 *fast_rom;     /* CPS1 ROM, or MVS fixed 1 MB P-ROM */
     UINT32       fast_rom_size;
-    UINT8       *fast_wram;    /* 64KB @ 0xFF0000..0xFFFFFF */
-    UINT8       *fast_gfxram;  /* 192KB @ 0x900000..0x92FFFF */
+    UINT8       *fast_wram;    /* CPS1 64KB @ 0xFF0000, or MVS 64KB @ 0x100000 */
+    UINT8       *fast_gfxram;  /* CPS1 192KB @ 0x900000 */
+    const UINT8 *fast_bank;    /* MVS active banked 1 MB P-ROM @ 0x200000 */
+    UINT32       fast_bank_size;
+    const UINT8 *fast_bios;    /* MVS 128 KB BIOS @ 0xC00000 */
+    const UINT8 *fast_vec_rom; /* MVS 128 B vector table @ 0x000000 (BIOS or Cart P-ROM) */
 
     uintptr_t BasePC;
     uintptr_t Fetch[C68K_FETCH_BANK];
@@ -148,6 +189,9 @@ void   C68k_Set_Reg(c68k_struc *cpu, INT32 regnum, UINT32 val);
 void   C68k_Set_Fetch(c68k_struc *cpu, UINT32 low_adr, UINT32 high_adr, uintptr_t fetch_adr);
 void   C68k_Set_Fast_CPS1_Bus(c68k_struc *cpu, const UINT8 *rom, UINT32 rom_size,
                               UINT8 *wram, UINT8 *gfxram);
+void   C68k_Set_Fast_MVS_Bus(c68k_struc *cpu, const UINT8 *prom, UINT32 prom_size,
+                             const UINT8 *bank_ptr, UINT32 bank_size, UINT8 *wram,
+                             const UINT8 *bios, const UINT8 *vec_rom);
 void   C68k_Set_ReadB(c68k_struc *cpu, UINT8 (*Func)(UINT32 address));
 void   C68k_Set_ReadW(c68k_struc *cpu, UINT16 (*Func)(UINT32 address));
 void   C68k_Set_ReadB_PC_Relative(c68k_struc *cpu, UINT8 (*Func)(UINT32 address));

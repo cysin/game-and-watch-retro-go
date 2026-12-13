@@ -59,6 +59,19 @@ void C68k_Set_Fast_CPS1_Bus(c68k_struc *CPU, const UINT8 *rom, UINT32 rom_size,
     CPU->fast_gfxram   = gfxram;
 }
 
+void C68k_Set_Fast_MVS_Bus(c68k_struc *CPU, const UINT8 *prom, UINT32 prom_size,
+                           const UINT8 *bank_ptr, UINT32 bank_size, UINT8 *wram,
+                           const UINT8 *bios, const UINT8 *vec_rom)
+{
+    CPU->fast_rom       = prom;
+    CPU->fast_rom_size  = prom_size;
+    CPU->fast_bank      = bank_ptr;
+    CPU->fast_bank_size = bank_size;
+    CPU->fast_wram      = wram;
+    CPU->fast_bios      = bios;
+    CPU->fast_vec_rom   = vec_rom;
+}
+
 #ifndef C68K_NO_ITCM
 #define C68K_PLACE_IN_ITCM
 #endif

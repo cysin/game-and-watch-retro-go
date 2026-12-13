@@ -379,6 +379,8 @@ void gui_draw_status(tab_t *tab)
     njemu_ui_fill_rect(0, BROWSER_HDR_H - 1, ODROID_SCREEN_WIDTH, 1, sel_c);
 
     int tx = 4;
+    int pill_pad = (gui.tabcount >= 4) ? 6 : 8;
+    int pill_gap = (gui.tabcount >= 4) ? 2 : 3;
     for (int i = 0; i < gui.tabcount; i++) {
         tab_t *t = gui.tabs[i];
         if (!t) continue;
@@ -390,22 +392,18 @@ void gui_draw_status(tab_t *tab)
         }
         char pill[24];
         snprintf(pill, sizeof(pill), "%.8s %u", t->name, (unsigned)(count & 0xFFFF));
-        int pw = i18n_get_text_width(pill, curr_lang) + 12;
-        if (pw < 38) pw = 38;
-        if (tx + pw > 236) break;
+        int pw = i18n_get_text_width(pill, curr_lang) + pill_pad;
+        if (pw < 22) pw = 22;
+        if (tx + pw > 218) break;
 
         uint16_t pbg = active ? sel_c  : surface_c;
         uint16_t pfg = active ? bg_c   : text_c;
         uint16_t pbd = active ? sel_c  : border_c;
         njemu_ui_draw_pill(tx, 3, pw, 18, pbg, pbd, pfg, pill);
-        tx += pw + 4;
+        tx += pw + pill_gap;
     }
 
-    odroid_overlay_clock(248, 7);
-    uint16_t percentage = odroid_input_read_battery().percentage;
-    if ((percentage > 20) || ((get_elapsed_time() % 1000) < 800)) {
-        odroid_overlay_draw_battery(ODROID_SCREEN_WIDTH - 24, 7);
-    }
+    odroid_overlay_draw_clock_battery(ODROID_SCREEN_WIDTH - 5, 3);
 }
 
 /* Zone 3: Bottom 20px Footer Hint Bar + cursor counter */

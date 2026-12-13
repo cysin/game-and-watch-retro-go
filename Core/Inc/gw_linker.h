@@ -63,3 +63,13 @@ extern void * _OVERLAY_CPS1_BSS_START[];
 extern uint8_t _OVERLAY_CPS1_BSS_SIZE;
 extern uint8_t _CPS1_FREE_RAM_START[];
 extern uint8_t _CPS1_FREE_RAM_SIZE;
+
+// Neo Geo MVS overlays (ITCM zero-wait hot code + AXI RAM_EMU)
+extern void * _OVERLAY_MVS_ITCM_LOAD_START[];
+extern uint8_t _OVERLAY_MVS_ITCM_SIZE;
+extern void * _OVERLAY_MVS_LOAD_START[];
+extern uint8_t _OVERLAY_MVS_SIZE;
+extern void * _OVERLAY_MVS_BSS_START[];
+extern uint8_t _OVERLAY_MVS_BSS_SIZE;
+extern uint8_t _MVS_FREE_RAM_START[];
+extern uint8_t _MVS_FREE_RAM_SIZE;

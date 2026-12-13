@@ -90,7 +90,7 @@ odroid_battery_state_t odroid_input_read_battery()
 {
     odroid_battery_state_t ret;
 
-    ret.millivolts = 0;
+    ret.millivolts = (int)bq24072_get_millivolts();
     ret.percentage = bq24072_get_percent_filtered();
     switch (bq24072_get_state())
     {

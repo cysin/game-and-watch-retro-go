@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "odroid_input.h"
 #include "odroid_overlay.h"
+#include "emu_interface.h"
 
 /* Accelerating NJEMU-style UI key-repeat controller */
 typedef struct {
@@ -28,7 +29,7 @@ void njemu_ui_draw_text_r(int x_right, int y, const char *text, uint16_t fg, uin
 void njemu_ui_draw_pill(int x, int y, int w, int h, uint16_t bg, uint16_t border, uint16_t fg, const char *text);
 
 /* Contextual NJEMU Help Overlay (TIME button in Browser or Pause Menu) */
-void njemu_show_help_overlay(bool in_game, bool is_cps1, void_callback_t repaint);
+void njemu_show_help_overlay(bool in_game, emu_id_t emu_id, void_callback_t repaint);
 
 /* NJEMU Flat Multi-Tab In-Game Pause Menu */
 int  njemu_pause_menu(void_callback_t repaint);

@@ -51,13 +51,13 @@ def parse_fbneo_ini(ini_path: Path):
                     cpu = int(nums[idx], 16)
                     addr = int(nums[idx + 1], 16)
                     val = int(nums[idx + 2], 16)
-                    if cpu == 0 and 0xFF0000 <= addr <= 0xFFFFFF:
+                    if cpu == 0 and (0xFF0000 <= addr <= 0xFFFFFF or 0x100000 <= addr <= 0x10FFFF):
                         cur_pokes.append(f"{addr:06X}:{val:02X}" if val <= 0xFF else f"{addr:06X}:{val:04X}")
                     idx += 3
             elif len(nums) >= 2:
                 addr = int(nums[0], 16)
                 val = int(nums[1], 16)
-                if 0xFF0000 <= addr <= 0xFFFFFF:
+                if 0xFF0000 <= addr <= 0xFFFFFF or 0x100000 <= addr <= 0x10FFFF:
                     cur_pokes.append(f"{addr:06X}:{val:02X}" if val <= 0xFF else f"{addr:06X}:{val:04X}")
 
     flush()

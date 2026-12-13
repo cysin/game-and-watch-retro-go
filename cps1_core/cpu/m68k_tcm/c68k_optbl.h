@@ -6,7 +6,14 @@
 #else
 #define C68K_OPTBL_SEC
 #endif
+#if defined(C68K_SHARED_OPTBL) && !defined(C68K_OPTBL_DEFINE)
+extern const uint16_t c68k_op_index[65536];
+#else
+#if defined(C68K_SHARED_OPTBL)
+const uint16_t C68K_OPTBL_SEC c68k_op_index[65536] = {
+#else
 static const uint16_t C68K_OPTBL_SEC c68k_op_index[65536] = {
+#endif
 288,288,288,288,288,288,288,288,0,0,0,0,0,0,0,0,
 289,289,289,289,289,289,289,289,289,289,289,289,289,289,289,289,
 289,289,289,289,289,289,289,289,289,289,289,289,289,289,289,289,
@@ -4104,4 +4111,5 @@ static const uint16_t C68K_OPTBL_SEC c68k_op_index[65536] = {
 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,
 2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,
 };
+#endif /* C68K_SHARED_OPTBL && !C68K_OPTBL_DEFINE */
 #endif

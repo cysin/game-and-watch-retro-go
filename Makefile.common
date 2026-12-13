@@ -254,7 +254,8 @@ C_DEFS += \
 -D__LIBRETRO__ \
 -DFCEU_VERSION_NUMERIC=9813 \
 -DFCEU_LOW_RAM \
--DFCEU_NO_MALLOC
+-DFCEU_NO_MALLOC \
+-DC68K_SHARED_OPTBL
 
 AS_INCLUDES +=
 
@@ -264,6 +265,7 @@ C_INCLUDES += \
 -ICore/Inc/porting \
 -ICore/Inc/porting/nes_fceu \
 -ICore/Inc/porting/cps1 \
+-ICore/Inc/porting/mvs \
 -ICore/Inc/retro-go \
 -IDrivers/STM32H7xx_HAL_Driver/Inc \
 -IDrivers/STM32H7xx_HAL_Driver/Inc/Legacy \
@@ -306,8 +308,9 @@ all: CheckTools CheckDirtySubmodules $(BUILD_DIR) $(BUILD_DIR)/$(TARGET).elf $(B
 OBJECTS = $(addprefix $(BUILD_DIR)/core/,$(notdir $(C_SOURCES:.c=.o) $(SDK_C_SOURCES:.c=.o)))
 NES_FCEU_OBJECTS = $(addprefix $(BUILD_DIR)/nes_fceu/,$(notdir $(NES_FCEU_C_SOURCES:.c=.o)))
 CPS1_OBJECTS = $(addprefix $(BUILD_DIR)/cps1/,$(notdir $(CPS1_C_SOURCES:.c=.o)))
+MVS_OBJECTS = $(addprefix $(BUILD_DIR)/mvs/,$(notdir $(MVS_C_SOURCES:.c=.o))) $(BUILD_DIR)/mvs/c68k_mvs.o $(BUILD_DIR)/mvs/cz80_mvs.o
 
-vpath %.c $(sort $(dir $(C_SOURCES) $(NES_FCEU_C_SOURCES) $(CPS1_C_SOURCES) $(SDK_C_SOURCES)))
+vpath %.c $(sort $(dir $(C_SOURCES) $(NES_FCEU_C_SOURCES) $(CPS1_C_SOURCES) $(MVS_C_SOURCES) $(SDK_C_SOURCES)))
 OBJECTS += $(addprefix $(BUILD_DIR)/,$(notdir $(SDK_ASM_SOURCES:.s=.o)))
 vpath %.s $(sort $(dir $(SDK_ASM_SOURCES)))
 OBJECTS += $(addprefix $(BUILD_DIR)/,roms.a)
@@ -333,7 +336,7 @@ $(BUILD_DIR)/core/rg_main.o: Core/Inc/githash.h
 
 $(BUILD_DIR)/rom_files.txt: FORCE | $(BUILD_DIR)
 	$(V)$(ECHO) [ BASH ] Checking for updated roms
-	$(V)./scripts/update_rom_files.sh build/rom_files.txt roms/nes roms/nes_bios roms/cps1
+	$(V)./scripts/update_rom_files.sh build/rom_files.txt roms/nes roms/nes_bios roms/cps1 roms/neogeo
 
 $(BUILD_DIR)/roms.a: $(BUILD_DIR)/rom_files.txt parse_roms.py
 	$(V)$(ECHO) [ PYTHON3 ] parse_roms.py
@@ -380,9 +383,9 @@ $(BUILD_DIR)/%.o: %.s Makefile.common Makefile $(BUILD_DIR)/config.h | $(BUILD_D
 	$(V)$(ECHO) [ AS ] $(notdir $<)
 	$(V)$(AS) -c $(CFLAGS) $< -o $@
 
-$(BUILD_DIR)/$(TARGET).elf: $(OBJECTS) $(NES_FCEU_OBJECTS) $(CPS1_OBJECTS) Makefile.common Makefile $(LDSCRIPT)
+$(BUILD_DIR)/$(TARGET).elf: $(OBJECTS) $(NES_FCEU_OBJECTS) $(CPS1_OBJECTS) $(MVS_OBJECTS) Makefile.common Makefile $(LDSCRIPT)
 	$(V)$(ECHO) [ LD ] $(notdir $@)
-	$(V)$(CC) $(OBJECTS) $(NES_FCEU_OBJECTS) $(CPS1_OBJECTS) $(LDFLAGS) -o $@
+	$(V)$(CC) $(OBJECTS) $(NES_FCEU_OBJECTS) $(CPS1_OBJECTS) $(MVS_OBJECTS) $(LDFLAGS) -o $@
 	$(V)./scripts/extflash_size.sh $@
 
 $(BUILD_DIR)/core/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
@@ -407,8 +410,20 @@ $(BUILD_DIR)/cps1/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/
 	$(V)$(ECHO) [ CC cps1 ] $(notdir $<)
 	$(V)$(CC) -c $(CFLAGS) -DTARGET_GNW -O3 -fomit-frame-pointer -Wno-unused-label $(CPS1_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/cps1/$(notdir $(<:.c=.lst)) $< -o $@
 
+$(BUILD_DIR)/mvs/c68k_mvs.o: cps1_core/cpu/m68k_tcm/c68k.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
+	$(V)$(ECHO) [ CC mvs-68k ] $(notdir $<)
+	$(V)$(CC) -c $(CFLAGS) -DTARGET_GNW -DC68K_BUS_MVS -O3 -fomit-frame-pointer -Wno-unused-label $(MVS_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/mvs/c68k_mvs.lst $< -o $@
+
+$(BUILD_DIR)/mvs/cz80_mvs.o: cps1_core/cpu/cz80_lean/cz80.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
+	$(V)$(ECHO) [ CC mvs-z80 ] $(notdir $<)
+	$(V)$(CC) -c $(CFLAGS) -DTARGET_GNW -DCZ80_PREFIX_MVS -DCZ80_FETCH_BITS=5 -DCZ80_ENCRYPTED_ROM=0 -O3 -fomit-frame-pointer -Wno-unused-label $(MVS_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/mvs/cz80_mvs.lst $< -o $@
+
+$(BUILD_DIR)/mvs/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
+	$(V)$(ECHO) [ CC mvs ] $(notdir $<)
+	$(V)$(CC) -c $(CFLAGS) -DTARGET_GNW -O3 -fomit-frame-pointer -Wno-unused-label $(MVS_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/mvs/$(notdir $(<:.c=.lst)) $< -o $@
+
 $(BUILD_DIR):
-	$(V)mkdir -p $@ $@/core $@/nes_fceu $@/cps1
+	$(V)mkdir -p $@ $@/core $@/nes_fceu $@/cps1 $@/mvs
 
 #######################################
 # Flashing (gnwmanager) & Diagnostics
@@ -475,7 +490,9 @@ check-binary: $(BUILD_DIR)/$(TARGET).elf $(BUILD_DIR)/$(TARGET)_intflash.bin $(B
 test:
 	$(MAKE) -C linux -f Makefile.cps1 clean test
 	$(MAKE) -C linux -f Makefile.nes-fastcore clean test
-	@if [ -f tools/cps1_packer/Makefile ]; then $(MAKE) -C tools/cps1_packer test 2>/dev/null || true; fi
+	$(MAKE) -C linux -f Makefile.mvs clean test
+	@if [ -f tools/cps1_packer/Makefile ]; then $(MAKE) -C tools/cps1_packer test; fi
+	@if [ -f tools/mvs_packer/Makefile ]; then $(MAKE) -C tools/mvs_packer test; fi
 .PHONY: test
 
 dump_logs: $(BUILD_DIR)/$(TARGET).elf
@@ -504,14 +521,14 @@ distclean: clean
 .PHONY: distclean
 
 help:
-	@echo "Game & Watch Zelda — FC + CPS1 Custom Firmware"
-	@echo "  Build (16MB dual-boot): make -j8 GNW_TARGET=zelda EXTFLASH_SIZE_MB=16 INTFLASH_BANK=2 EXTFLASH_OFFSET=4194304"
-	@echo "  Check binary:           make check-binary INTFLASH_BANK=2 EXTFLASH_SIZE_MB=16 EXTFLASH_OFFSET=4194304"
+	@echo "Game & Watch Zelda — NES + CPS1 + Neo Geo MVS Custom Firmware"
+	@echo "  Build (64MB dual-boot): make -j8 GNW_TARGET=zelda EXTFLASH_SIZE_MB=64 INTFLASH_BANK=2 EXTFLASH_OFFSET=4194304"
+	@echo "  Check binary:           make check-binary INTFLASH_BANK=2 EXTFLASH_SIZE_MB=64 EXTFLASH_OFFSET=4194304"
 	@echo "  Host tests:             make test"
-	@echo "  Flash (gnwmanager):     make flash_gnwmanager INTFLASH_BANK=2 EXTFLASH_SIZE_MB=16 EXTFLASH_OFFSET=4194304"
+	@echo "  Flash (gnwmanager):     make flash_gnwmanager INTFLASH_BANK=2 EXTFLASH_SIZE_MB=64 EXTFLASH_OFFSET=4194304"
 .PHONY: help
 
 #######################################
 # Auto-generated header & include dependencies (all subdirs!)
 #######################################
--include $(wildcard $(BUILD_DIR)/*.d $(BUILD_DIR)/core/*.d $(BUILD_DIR)/nes_fceu/*.d $(BUILD_DIR)/cps1/*.d)
+-include $(wildcard $(BUILD_DIR)/*.d $(BUILD_DIR)/core/*.d $(BUILD_DIR)/nes_fceu/*.d $(BUILD_DIR)/cps1/*.d $(BUILD_DIR)/mvs/*.d)

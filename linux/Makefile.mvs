@@ -1,0 +1,30 @@
+CC ?= gcc
+BUILD = build/mvs
+
+CFLAGS = -O2 -Wall -Wextra -Wno-unused-label \
+         -DC68K_BUS_MVS -DCZ80_PREFIX_MVS -DCZ80_FETCH_BITS=5 -DCZ80_ENCRYPTED_ROM=0 \
+         -I../mvs_core -I../mvs_core/machine -I../mvs_core/sound \
+         -I../cps1_core/cpu/m68k_tcm -I../cps1_core/cpu/cz80_lean
+
+SRCS = \
+	test_mvs.c \
+	../cps1_core/cpu/m68k_tcm/c68k.c \
+	../cps1_core/cpu/cz80_lean/cz80.c \
+	../mvs_core/sound/ym2610_mono.c \
+	../mvs_core/machine/mvs_upd4990a.c \
+	../mvs_core/machine/mvs_video.c \
+	../mvs_core/machine/mvs_machine.c
+
+all: $(BUILD)/mvs_host
+
+$(BUILD)/mvs_host: $(SRCS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(SRCS) -o $@ -lm
+
+test: all
+	./$(BUILD)/mvs_host ../roms/neogeo/mvs_bios.bin ../roms/neogeo/mslug.mvsx ../roms/neogeo/sengoku2.mvsx
+
+clean:
+	rm -rf $(BUILD)
+
+.PHONY: all test clean

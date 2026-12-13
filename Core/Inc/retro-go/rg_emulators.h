@@ -34,8 +34,8 @@ typedef struct {
     const rom_system_t *system;
     uint16_t game_config;
 #if CHEAT_CODES == 1
-    const char** cheat_codes; // Cheat codes to choose from
-    const char** cheat_descs; // Cheat codes descriptions
+    const char* const *cheat_codes; // Cheat codes to choose from
+    const char* const *cheat_descs; // Cheat codes descriptions
     int cheat_count;
 #endif
 } retro_emulator_file_t;

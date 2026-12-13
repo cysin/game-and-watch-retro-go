@@ -12,7 +12,7 @@ struct rom_system_t {
 };
 
 typedef struct {
-    const rom_system_t **systems;
+    const rom_system_t * const *systems;
     uint32_t systems_count;
 } rom_manager_t;
 

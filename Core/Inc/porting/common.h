@@ -57,8 +57,10 @@ enum {
     INGAME_OVERLAY_SC,
     INGAME_OVERLAY_BUTTON_A,
     INGAME_OVERLAY_BUTTON_B,
+    INGAME_OVERLAY_NO_STATE,
 };
 typedef uint8_t ingame_overlay_t;
+void common_set_ingame_overlay(ingame_overlay_t type);
 
 /**
  * Holds common higher-level emu options that need to be used at not-neat

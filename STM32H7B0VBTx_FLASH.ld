@@ -190,8 +190,11 @@ SECTIONS
     build/nes_fceu/filter.o (.text .text*)
     build/nes_fceu/input.o (.text .text*)
     build/nes_fceu/datalatch.o (.text .text*)
-    build/nes_fceu/mmc1.o (.text .text*)
-    build/nes_fceu/mmc3.o (.text .text*)
+    build/nes_fceu/*bmc42in1r.o (.text .text*)
+    build/nes_fceu/*mmc1.o (.text .text*)
+    build/nes_fceu/*mmc3.o (.text .text*)
+    build/nes_fceu/*vrc2and4.o (.text .text*)
+    build/nes_fceu/*mmc5.o (.text .text*)
     build/nes_fceu/main_nes_fceu.o (.text.nes_repaint_menu_bg* .text.blit* .text.screen_blit_nn* .text.update_sound_nes*)
     . = ALIGN(4);
     ASSERT((. - ORIGIN(ITCMRAM)) <= LENGTH(ITCMRAM), "Error: FC ITCM overlay overflow (>64KB ITCMRAM)");
@@ -225,7 +228,17 @@ SECTIONS
   _OVERLAY_NES_FCEU_BSS_SIZE = SIZEOF(.overlay_nes_fceu_bss);
   _NES_FCEU_ROM_UNPACK_BUFFER_SIZE = __RAM_EMU_START__ + __RAM_EMU_LENGTH__ - _NES_FCEU_ROM_UNPACK_BUFFER;
 
-  /* ==================== CPS1 AXI Overlay (ITCM overlay stored in Internal Flash Bank 2 below) ==================== */
+  /* ==================== CPS1 Overlays (0-wait ITCM + AXI RAM_EMU, stored in EXTFLASH) ==================== */
+  .overlay_cps1_itcm __itcram_end__ : {
+    . = ALIGN(4);
+    build/cps1/*.o (.itcm_emu .itcm_emu*)
+    . = ALIGN(4);
+    _OVERLAY_CPS1_ITCM_END = .;
+    ASSERT(ABSOLUTE(_OVERLAY_CPS1_ITCM_END) <= ORIGIN(ITCMRAM) + LENGTH(ITCMRAM), "Error: CPS1 ITCM overflow (>64KB)");
+  } AT> EXTFLASH
+  _OVERLAY_CPS1_ITCM_LOAD_START = LOADADDR(.overlay_cps1_itcm);
+  _OVERLAY_CPS1_ITCM_SIZE = SIZEOF(.overlay_cps1_itcm);
+
   .overlay_cps1 __RAM_EMU_START__ : {
     . = ALIGN(4);
     __ram_emu_cps1_start__ = .;
@@ -250,6 +263,45 @@ SECTIONS
   }
   _OVERLAY_CPS1_BSS_SIZE = SIZEOF(.overlay_cps1_bss);
   _CPS1_FREE_RAM_SIZE = __RAM_EMU_END__ - _CPS1_FREE_RAM_START;
+
+  /* ==================== Neo Geo MVS Overlays (0-wait ITCM + AXI RAM_EMU, stored in EXTFLASH) ==================== */
+  .overlay_mvs_itcm __itcram_end__ : {
+    . = ALIGN(4);
+    build/mvs/*.o (.itcm_mvs .itcm_mvs*)
+    build/mvs/ym2610_mono.o (.text.ym2610_tick_timers* .text.ym2610_read*)
+    build/mvs/mvs_machine.o (.text.m68k_io_read16* .text.m68k_io_write16* .text.z80_read8* .text.z80_write8*)
+    build/mvs/mvs_video.o (.text.mvs_vram_write_data* .text.mvs_vram_read_data* .text.mvs_vram_set_offset*)
+    . = ALIGN(4);
+    _OVERLAY_MVS_ITCM_END = .;
+    ASSERT(ABSOLUTE(_OVERLAY_MVS_ITCM_END) <= ORIGIN(ITCMRAM) + LENGTH(ITCMRAM), "Error: MVS ITCM overflow (>64KB)");
+  } AT> EXTFLASH
+  _OVERLAY_MVS_ITCM_LOAD_START = LOADADDR(.overlay_mvs_itcm);
+  _OVERLAY_MVS_ITCM_SIZE = SIZEOF(.overlay_mvs_itcm);
+
+  .overlay_mvs __RAM_EMU_START__ : {
+    . = ALIGN(4);
+    __ram_emu_mvs_start__ = .;
+    build/mvs/*.o (.data .data* .text .text* .rodata .rodata*)
+    . = ALIGN(4);
+    _OVERLAY_MVS_LOAD_END = .;
+  } AT> EXTFLASH
+  _OVERLAY_MVS_LOAD_START = LOADADDR(.overlay_mvs);
+  _OVERLAY_MVS_SIZE = SIZEOF(.overlay_mvs);
+
+  .overlay_mvs_bss _OVERLAY_MVS_LOAD_END (NOLOAD) : {
+    . = ALIGN(4);
+    _OVERLAY_MVS_BSS_START = .;
+    build/mvs/*.o (.bss .bss*)
+    . = ALIGN(4);
+    build/mvs/*.o (COMMON)
+    . = ALIGN(16);
+    _MVS_FREE_RAM_START = .;
+    _OVERLAY_MVS_BSS_END = .;
+    __ram_emu_mvs_end__ = .;
+    ASSERT(ABSOLUTE(_OVERLAY_MVS_BSS_END) < __RAM_EMU_END__, "Error: MVS BSS overflow (>724KB RAM_EMU)");
+  }
+  _OVERLAY_MVS_BSS_SIZE = SIZEOF(.overlay_mvs_bss);
+  _MVS_FREE_RAM_SIZE = __RAM_EMU_END__ - _MVS_FREE_RAM_START;
 
   /* Place this symbol after the last overlay definition */
   .overlay_end : {
@@ -306,6 +358,8 @@ SECTIONS
     . = ALIGN(4);
     *(.audio)
     *(.ahb)
+    . = ALIGN(4);
+    *(.ahb_mvs .ahb_mvs*)
     . = ALIGN(4);
     __ahbram_end__ = .;
   } > AHBRAM
@@ -391,18 +445,7 @@ SECTIONS
     _edata = .;
   } > DTCMRAM AT> FLASH
 
-  /* CPS1 ITCM overlay stored contiguously after .data in Internal Flash Bank 2 */
-  .overlay_cps1_itcm __itcram_end__ : {
-    . = ALIGN(4);
-    build/cps1/*.o (.itcm_emu .itcm_emu*)
-    . = ALIGN(4);
-    _OVERLAY_CPS1_ITCM_END = .;
-    ASSERT(ABSOLUTE(_OVERLAY_CPS1_ITCM_END) <= ORIGIN(ITCMRAM) + LENGTH(ITCMRAM), "Error: CPS1 ITCM overflow (>64KB)");
-  } AT> FLASH
-  _OVERLAY_CPS1_ITCM_LOAD_START = LOADADDR(.overlay_cps1_itcm);
-  _OVERLAY_CPS1_ITCM_SIZE = SIZEOF(.overlay_cps1_itcm);
-
-  __flash_end__ = LOADADDR(.overlay_cps1_itcm) + SIZEOF(.overlay_cps1_itcm);
+  __flash_end__ = LOADADDR(.data) + SIZEOF(.data);
   ASSERT(__flash_end__ <= ORIGIN(FLASH) + LENGTH(FLASH), "Error: Internal FLASH overflow")
 
   . = ALIGN(4);
@@ -410,9 +453,9 @@ SECTIONS
   {
     _sbss = .;
     __bss_start__ = _sbss;
-    EXCLUDE_FILE(build/nes_fceu/*.o) *(.bss)
-    EXCLUDE_FILE(build/nes_fceu/*.o) *(.bss*)
-    EXCLUDE_FILE(build/nes_fceu/*.o) *(COMMON)
+    EXCLUDE_FILE(build/nes_fceu/*.o build/cps1/*.o build/mvs/*.o) *(.bss)
+    EXCLUDE_FILE(build/nes_fceu/*.o build/cps1/*.o build/mvs/*.o) *(.bss*)
+    EXCLUDE_FILE(build/nes_fceu/*.o build/cps1/*.o build/mvs/*.o) *(COMMON)
     . = ALIGN(4);
     _ebss = .;
     __bss_end__ = _ebss;
@@ -422,8 +465,9 @@ SECTIONS
   {
     . = ALIGN(16);
     __dtcm_emu_start__ = .;
-    *(.dtcm_emu .dtcm_emu*)
+    build/cps1/*.o (.dtcm_emu .dtcm_emu*)
     . = ALIGN(16);
+    . = MAX(., __dtcm_emu_start__ + 40960);
     __dtcm_emu_end__ = .;
   } > DTCMRAM
 
@@ -439,6 +483,17 @@ SECTIONS
     . = ALIGN(16);
     __dtcm_emu_nes_end__ = .;
     ASSERT(ABSOLUTE(__dtcm_emu_nes_end__) <= ABSOLUTE(__dtcm_emu_end__), "Error: NES DTCM overlay exceeds ._dtcm_emu");
+  }
+
+  /* Mutually exclusive 0-wait DTCM hot BSS for Neo Geo MVS (overlaid onto ._dtcm_emu, 0 extra DTCM) */
+  ._dtcm_emu_mvs __dtcm_emu_start__ (NOLOAD) :
+  {
+    . = ALIGN(16);
+    __dtcm_emu_mvs_start__ = .;
+    build/mvs/*.o (.dtcm_mvs .dtcm_mvs*)
+    . = ALIGN(16);
+    __dtcm_emu_mvs_end__ = .;
+    ASSERT(ABSOLUTE(__dtcm_emu_mvs_end__) <= ABSOLUTE(__dtcm_emu_end__), "Error: MVS DTCM overlay exceeds ._dtcm_emu");
   }
 
   ._persistent (NOLOAD) :
