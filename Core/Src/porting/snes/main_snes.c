@@ -326,6 +326,7 @@ int app_main_snes(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
     /* Private frame audio scratch (640 B): avoids overwriting live SAI DMA half-buffer on spikes */
     int16_t audio_tmp[320];
     uint32_t last_audio_dma = dma_counter - 1u;
+    uint8_t  consec_skips   = 0u;
 
     while (1) {
         wdog_refresh();
@@ -336,6 +337,14 @@ int app_main_snes(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
         if (draw_frame && lcd_is_swap_pending()) {
             draw_frame = false;
         }
+        /* Hard liveness guarantee: NEVER skip more than 1 consecutive video frame!
+         * Prevents any permanent frozen-screen deadlock during sustained >16.68 ms blasts
+         * (e.g. Contra III Bomb HDMA), guaranteeing >=30 FPS even on worst spikes. */
+        if (!draw_frame && consec_skips >= 1u) {
+            lcd_sleep_while_swap_pending();
+            draw_frame = true;
+        }
+        consec_skips = draw_frame ? 0u : (uint8_t)(consec_skips + 1u);
 
         odroid_input_read_gamepad(&joystick);
         common_emu_input_loop(&joystick, NULL, &snes_repaint_menu_bg);
@@ -358,13 +367,19 @@ int app_main_snes(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
         snes_run_frame(fb, GW_LCD_WIDTH, muted ? NULL : audio_tmp, (uint32_t)audio_len);
 
         if (!muted) {
-            /* Never overwrite an unplayed DMA half-buffer after a spike/skip-frame catchup:
-             * if DMA has not flipped since our last copy (at 1x speed), sleep until the next
-             * half-buffer becomes free so 100% of rendered audio frames play cleanly! */
+            /* Never overwrite an unplayed DMA half-buffer at 1x speed.
+             * Whenever we arrive before the next DMA tick (waited in WFI), we are fully
+             * caught up to real-time audio pacing -> reset frame_integrator so skip_frames=2
+             * can NEVER lock draw_frame=false permanently and 60 FPS resumes immediately! */
             rg_app_desc_t *app = odroid_system_get_app();
             if (app && app->speedupEnabled == SPEEDUP_1x) {
+                bool waited_dma = false;
                 while (dma_counter == last_audio_dma && audio_is_hw_active()) {
+                    waited_dma = true;
                     cpumon_sleep();
+                }
+                if (waited_dma) {
+                    common_emu_frame_loop_reset_integrator();
                 }
             }
             memcpy(audio_get_active_buffer(), audio_tmp, (size_t)audio_len * sizeof(int16_t));

@@ -80,6 +80,12 @@ void common_emu_frame_loop_reset(void){
     power_last_activity_s = uptime_get();
 }
 
+void common_emu_frame_loop_reset_integrator(void){
+    frame_integrator = 0;
+    common_emu_state.skip_frames = 0;
+    common_emu_state.pause_frames = 0;
+}
+
 bool common_emu_frame_loop(void){
     rg_app_desc_t *app = odroid_system_get_app();
     int16_t frame_time_10us = common_emu_state.frame_time_10us;
@@ -104,6 +110,7 @@ bool common_emu_frame_loop(void){
     common_emu_state.last_sync_time = get_elapsed_time();
 
     if(common_emu_state.startup_frames < 3) {
+        frame_integrator = 0;
         common_emu_state.startup_frames++;
         return true;
     }
