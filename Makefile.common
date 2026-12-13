@@ -266,6 +266,7 @@ C_INCLUDES += \
 -ICore/Inc/porting/nes_fceu \
 -ICore/Inc/porting/cps1 \
 -ICore/Inc/porting/mvs \
+-ICore/Inc/porting/snes \
 -ICore/Inc/retro-go \
 -IDrivers/STM32H7xx_HAL_Driver/Inc \
 -IDrivers/STM32H7xx_HAL_Driver/Inc/Legacy \
@@ -309,8 +310,9 @@ OBJECTS = $(addprefix $(BUILD_DIR)/core/,$(notdir $(C_SOURCES:.c=.o) $(SDK_C_SOU
 NES_FCEU_OBJECTS = $(addprefix $(BUILD_DIR)/nes_fceu/,$(notdir $(NES_FCEU_C_SOURCES:.c=.o)))
 CPS1_OBJECTS = $(addprefix $(BUILD_DIR)/cps1/,$(notdir $(CPS1_C_SOURCES:.c=.o)))
 MVS_OBJECTS = $(addprefix $(BUILD_DIR)/mvs/,$(notdir $(MVS_C_SOURCES:.c=.o))) $(BUILD_DIR)/mvs/c68k_mvs.o $(BUILD_DIR)/mvs/cz80_mvs.o
+SNES_OBJECTS = $(addprefix $(BUILD_DIR)/snes/,$(notdir $(SNES_C_SOURCES:.c=.o)))
 
-vpath %.c $(sort $(dir $(C_SOURCES) $(NES_FCEU_C_SOURCES) $(CPS1_C_SOURCES) $(MVS_C_SOURCES) $(SDK_C_SOURCES)))
+vpath %.c $(sort $(dir $(C_SOURCES) $(NES_FCEU_C_SOURCES) $(CPS1_C_SOURCES) $(MVS_C_SOURCES) $(SNES_C_SOURCES) $(SDK_C_SOURCES)))
 OBJECTS += $(addprefix $(BUILD_DIR)/,$(notdir $(SDK_ASM_SOURCES:.s=.o)))
 vpath %.s $(sort $(dir $(SDK_ASM_SOURCES)))
 OBJECTS += $(addprefix $(BUILD_DIR)/,roms.a)
@@ -336,7 +338,7 @@ $(BUILD_DIR)/core/rg_main.o: Core/Inc/githash.h
 
 $(BUILD_DIR)/rom_files.txt: FORCE | $(BUILD_DIR)
 	$(V)$(ECHO) [ BASH ] Checking for updated roms
-	$(V)./scripts/update_rom_files.sh build/rom_files.txt roms/nes roms/nes_bios roms/cps1 roms/neogeo
+	$(V)./scripts/update_rom_files.sh build/rom_files.txt roms/nes roms/nes_bios roms/cps1 roms/neogeo roms/snes
 
 $(BUILD_DIR)/roms.a: $(BUILD_DIR)/rom_files.txt parse_roms.py
 	$(V)$(ECHO) [ PYTHON3 ] parse_roms.py
@@ -383,9 +385,9 @@ $(BUILD_DIR)/%.o: %.s Makefile.common Makefile $(BUILD_DIR)/config.h | $(BUILD_D
 	$(V)$(ECHO) [ AS ] $(notdir $<)
 	$(V)$(AS) -c $(CFLAGS) $< -o $@
 
-$(BUILD_DIR)/$(TARGET).elf: $(OBJECTS) $(NES_FCEU_OBJECTS) $(CPS1_OBJECTS) $(MVS_OBJECTS) Makefile.common Makefile $(LDSCRIPT)
+$(BUILD_DIR)/$(TARGET).elf: $(OBJECTS) $(NES_FCEU_OBJECTS) $(CPS1_OBJECTS) $(MVS_OBJECTS) $(SNES_OBJECTS) Makefile.common Makefile $(LDSCRIPT)
 	$(V)$(ECHO) [ LD ] $(notdir $@)
-	$(V)$(CC) $(OBJECTS) $(NES_FCEU_OBJECTS) $(CPS1_OBJECTS) $(MVS_OBJECTS) $(LDFLAGS) -o $@
+	$(V)$(CC) $(OBJECTS) $(NES_FCEU_OBJECTS) $(CPS1_OBJECTS) $(MVS_OBJECTS) $(SNES_OBJECTS) $(LDFLAGS) -o $@
 	$(V)./scripts/extflash_size.sh $@
 
 $(BUILD_DIR)/core/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)
@@ -422,8 +424,23 @@ $(BUILD_DIR)/mvs/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/c
 	$(V)$(ECHO) [ CC mvs ] $(notdir $<)
 	$(V)$(CC) -c $(CFLAGS) -DTARGET_GNW -O3 -fomit-frame-pointer -Wno-unused-label $(MVS_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/mvs/$(notdir $(<:.c=.lst)) $< -o $@
 
+$(BUILD_DIR)/snes/snes_cpu.o: snes_core/snes_cpu.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)/snes
+	$(V)$(ECHO) [ CC snes-cpu ] $(notdir $<)
+	$(V)$(CC) -c $(CFLAGS) -DTARGET_GNW -O2 -fomit-frame-pointer $(SNES_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/snes/snes_cpu.lst $< -o $@
+
+$(BUILD_DIR)/snes/snes_smp.o: snes_core/snes_smp.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)/snes
+	$(V)$(ECHO) [ CC snes-smp ] $(notdir $<)
+	$(V)$(CC) -c $(CFLAGS) -DTARGET_GNW -Os -fomit-frame-pointer $(SNES_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/snes/snes_smp.lst $< -o $@
+
+$(BUILD_DIR)/snes/%.o: %.c Makefile.common Makefile $(SDK_HEADERS) $(BUILD_DIR)/config.h | $(BUILD_DIR)/snes
+	$(V)$(ECHO) [ CC snes ] $(notdir $<)
+	$(V)$(CC) -c $(CFLAGS) -DTARGET_GNW -O3 -fomit-frame-pointer $(SNES_C_INCLUDES) -Wa,-a,-ad,-alms=$(BUILD_DIR)/snes/$(notdir $(<:.c=.lst)) $< -o $@
+
+$(BUILD_DIR)/snes:
+	$(V)mkdir -p $@
+
 $(BUILD_DIR):
-	$(V)mkdir -p $@ $@/core $@/nes_fceu $@/cps1 $@/mvs
+	$(V)mkdir -p $@ $@/core $@/nes_fceu $@/cps1 $@/mvs $@/snes
 
 #######################################
 # Flashing (gnwmanager) & Diagnostics
@@ -491,6 +508,7 @@ test:
 	$(MAKE) -C linux -f Makefile.cps1 clean test
 	$(MAKE) -C linux -f Makefile.nes-fastcore clean test
 	$(MAKE) -C linux -f Makefile.mvs clean test
+	$(MAKE) -C linux -f Makefile.snes clean test
 	@if [ -f tools/cps1_packer/Makefile ]; then $(MAKE) -C tools/cps1_packer test; fi
 	@if [ -f tools/mvs_packer/Makefile ]; then $(MAKE) -C tools/mvs_packer test; fi
 .PHONY: test
@@ -531,4 +549,4 @@ help:
 #######################################
 # Auto-generated header & include dependencies (all subdirs!)
 #######################################
--include $(wildcard $(BUILD_DIR)/*.d $(BUILD_DIR)/core/*.d $(BUILD_DIR)/nes_fceu/*.d $(BUILD_DIR)/cps1/*.d $(BUILD_DIR)/mvs/*.d)
+-include $(wildcard $(BUILD_DIR)/*.d $(BUILD_DIR)/core/*.d $(BUILD_DIR)/nes_fceu/*.d $(BUILD_DIR)/cps1/*.d $(BUILD_DIR)/mvs/*.d $(BUILD_DIR)/snes/*.d)

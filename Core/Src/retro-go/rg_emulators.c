@@ -16,9 +16,10 @@
 #include "main_nes_fceu.h"
 #include "main_cps1.h"
 #include "main_mvs.h"
+#include "main_snes.h"
 #include "rg_rtc.h"
 
-#define MAX_EMULATORS 3
+#define MAX_EMULATORS 4
 static retro_emulator_t emulators[MAX_EMULATORS];
 static int emulators_count = 0;
 static tab_t *favorites_tab = NULL;
@@ -96,6 +97,29 @@ static bool mvs_has_valid_save(const uint8_t *save_addr, uint32_t save_size)
 }
 #endif
 
+#ifdef ENABLE_EMULATOR_SNES
+static void snes_driver_start(bool load_state, bool start_paused, uint8_t save_slot)
+{
+    if ((size_t)&_OVERLAY_SNES_ITCM_SIZE > 0) {
+        memcpy(__itcram_end__, &_OVERLAY_SNES_ITCM_LOAD_START, (size_t)&_OVERLAY_SNES_ITCM_SIZE);
+    }
+    memcpy(&__RAM_EMU_START__, &_OVERLAY_SNES_LOAD_START, (size_t)&_OVERLAY_SNES_SIZE);
+    memset(&_OVERLAY_SNES_BSS_START, 0x0, (size_t)&_OVERLAY_SNES_BSS_SIZE);
+    SCB_CleanDCache_by_Addr((uint32_t *)&__RAM_EMU_START__, (size_t)&_OVERLAY_SNES_SIZE);
+    SCB_InvalidateICache();
+    __DSB();
+    __ISB();
+    app_main_snes(load_state, start_paused, save_slot);
+}
+
+static bool snes_has_valid_save(const uint8_t *save_addr, uint32_t save_size)
+{
+    if (!save_addr || save_size < 32u) return false;
+    return save_addr[0] == 'S' && save_addr[1] == 'N' &&
+           save_addr[2] == 'S' && save_addr[3] == 'S';
+}
+#endif
+
 static const emu_driver_t emu_drivers[] = {
 #ifdef ENABLE_EMULATOR_NES
     {
@@ -125,6 +149,16 @@ static const emu_driver_t emu_drivers[] = {
         .start          = mvs_driver_start,
         .apply_cheats   = update_cheats_mvs,
         .has_valid_save = mvs_has_valid_save,
+    },
+#endif
+#ifdef ENABLE_EMULATOR_SNES
+    {
+        .id             = EMU_ID_SNES,
+        .short_name     = "SNES",
+        .system_name    = "Super Nintendo Entertainment System",
+        .start          = snes_driver_start,
+        .apply_cheats   = update_cheats_snes,
+        .has_valid_save = snes_has_valid_save,
     },
 #endif
 };
@@ -488,7 +522,7 @@ void emulator_start(retro_emulator_file_t *file, bool load_state, bool start_pau
 
 void emulators_init(void)
 {
-#if !(defined(ENABLE_EMULATOR_NES) || defined(ENABLE_EMULATOR_CPS1) || defined(ENABLE_EMULATOR_MVS))
+#if !(defined(ENABLE_EMULATOR_NES) || defined(ENABLE_EMULATOR_CPS1) || defined(ENABLE_EMULATOR_MVS) || defined(ENABLE_EMULATOR_SNES))
     add_emulator("Nintendo Entertainment System", "NES", "nes", 16, &pad_nes, &header_nes);
 #endif
 #ifdef ENABLE_EMULATOR_NES
@@ -499,6 +533,9 @@ void emulators_init(void)
 #endif
 #ifdef ENABLE_EMULATOR_MVS
     add_emulator("SNK Neo Geo MVS", "MVS", "mvsx", 0, NULL, NULL);
+#endif
+#ifdef ENABLE_EMULATOR_SNES
+    add_emulator("Super Nintendo Entertainment System", "SNES", "snesx", 0, NULL, NULL);
 #endif
     favorites_tab = gui_add_tab("*", NULL, NULL, NULL, favorites_event_handler);
 }

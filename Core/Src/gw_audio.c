@@ -90,6 +90,12 @@ void audio_set_frequency(uint32_t frequency) {
         PeriphClkInitStruct.PLL2.PLL2N = 166;
         PeriphClkInitStruct.PLL2.PLL2P = 5;
         PeriphClkInitStruct.PLL2.PLL2FRACN = 27;
+    } else if (frequency == SAI_AUDIO_FREQUENCY_32K) {
+        // MCLK = 8, target = 32000, realized = 32000, error = 0.00% (exact native SNES S-DSP rate)
+        PeriphClkInitStruct.PLL2.PLL2M = 25;
+        PeriphClkInitStruct.PLL2.PLL2N = 128;
+        PeriphClkInitStruct.PLL2.PLL2P = 5;
+        PeriphClkInitStruct.PLL2.PLL2FRACN = 0;
     } else if (frequency == GW_AUDIO_FREQUENCY) {
         // MCLK = 6, target = 32768, realized = 32768, error = 0.00%
         PeriphClkInitStruct.PLL2.PLL2M = 25;

@@ -15,17 +15,25 @@
 #define ROM_FLAG_DIP_CUSTOM      (1u << 8)  /* CPS1: custom DIP A/B/C override active */
 #define ROM_FLAG_SWAP_AB         (1u << 9)  /* Per-ROM alternate A/B button layout */
 
+/* Unified 6-bit physical Game & Watch button Turbo mask */
+#define TURBO_PHYS_A             (1u << 0)  /* Physical A      (ODROID_INPUT_A)      */
+#define TURBO_PHYS_B             (1u << 1)  /* Physical B      (ODROID_INPUT_B)      */
+#define TURBO_PHYS_SELECT        (1u << 2)  /* Physical SELECT (ODROID_INPUT_Y)      */
+#define TURBO_PHYS_START         (1u << 3)  /* Physical START  (ODROID_INPUT_X)      */
+#define TURBO_PHYS_GAME          (1u << 4)  /* Physical GAME   (ODROID_INPUT_START)  */
+#define TURBO_PHYS_TIME          (1u << 5)  /* Physical TIME   (ODROID_INPUT_SELECT) */
+
 typedef struct __attribute__((packed)) {
     uint32_t active_cheats;     /* 32-bit live cheat bitmask */
     uint32_t save_time_packed;  /* Packed RTC timestamp when saved (0 = none) */
     uint16_t flags;             /* ROM_FLAG_* bitmask */
     uint16_t recent_seq;        /* Monotonic play order (0 = never played) */
     uint8_t  dip[3];            /* CPS1 DIP A/B/C (valid when ROM_FLAG_DIP_CUSTOM set) */
-    uint8_t  video_cfg;         /* NES: [3:0]=pal,[5:4]=sc,[7:6]=fl; CPS1: [1:0]=disp; MVS: [1:0]=disp,[3:2]=preset */
-    uint8_t  turbo_cfg;         /* [1:0]=turbo_btns(0..3), [4:2]=turbo_speed(0..4), [6:5]=gt_mode(0..3) */
+    uint8_t  video_cfg;         /* NES: [3:0]=pal,[5:4]=sc,[7:6]=fl; CPS1/MVS: [1:0]=disp; SNES: [1:0]=sc,[3:2]=preset */
+    uint8_t  turbo_cfg;         /* [1:0]=turbo_A/B(0..3), [4:2]=turbo_speed(0..4), [6:5]=gt_mode(0..3) */
     uint8_t  power_override;    /* 0=Global, 1=Auto Eco, 2=Max Batt, 3=Perf 280M */
     uint8_t  nes_oc_mode;       /* NES: 0=Off, 1=2x-Postrender, 2=2x-VBlank */
-    uint8_t  reserved;
+    uint8_t  turbo_ext;         /* [3:0]=extra physical button turbo: bit0=SEL, bit1=STA, bit2=GAME, bit3=TIME */
 } rom_config_t;
 
 void odroid_settings_init(void);
@@ -57,6 +65,8 @@ void     odroid_settings_font_set(int8_t font);
 /* Context-aware (per-ROM when ACTIVE_FILE != NULL, global in browser) */
 int8_t   odroid_settings_turbo_buttons_get(void);
 void     odroid_settings_turbo_buttons_set(int8_t turbo_buttons);
+uint8_t  odroid_settings_turbo_mask_get(void);
+void     odroid_settings_turbo_mask_set(uint8_t mask);
 uint8_t  odroid_settings_turbo_interval_get(void);
 void     odroid_settings_turbo_interval_set(uint8_t interval);
 uint8_t  odroid_settings_nes_gametime_mode_get(void);

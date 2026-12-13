@@ -22,7 +22,7 @@ $(BUILD)/mvs_host: $(SRCS)
 	$(CC) $(CFLAGS) $(SRCS) -o $@ -lm
 
 test: all
-	./$(BUILD)/mvs_host ../roms/neogeo/mvs_bios.bin ../roms/neogeo/mslug.mvsx ../roms/neogeo/sengoku2.mvsx
+	./$(BUILD)/mvs_host ../roms/neogeo/mvs_bios.bin ../roms/neogeo/*.mvsx
 
 clean:
 	rm -rf $(BUILD)

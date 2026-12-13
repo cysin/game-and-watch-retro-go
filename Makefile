@@ -80,6 +80,17 @@ mvs_core/machine/mvs_upd4990a.c \
 mvs_core/machine/mvs_video.c \
 mvs_core/machine/mvs_machine.c
 
+SNES_C_SOURCES = \
+Core/Src/porting/snes/main_snes.c \
+snes_core/snes_mem.c \
+snes_core/snes_cpu.c \
+snes_core/snes_dma.c \
+snes_core/snes_ppu.c \
+snes_core/snes_smp.c \
+snes_core/snes_dsp.c \
+snes_core/snes_cheat.c \
+snes_core/snes_state.c
+
 C_INCLUDES += \
 -ICore/Inc \
 -ICore/Inc/odroid \
@@ -122,11 +133,19 @@ MVS_C_INCLUDES += \
 -Imvs_core/machine \
 -I.
 
+SNES_C_INCLUDES += \
+-ICore/Inc \
+-ICore/Inc/odroid \
+-ICore/Inc/porting/snes \
+-ICore/Src/porting/lib \
+-Isnes_core \
+-I.
+
 include Makefile.common
 
 $(BUILD_DIR)/$(TARGET)_extflash.bin: $(BUILD_DIR)/$(TARGET).elf | $(BUILD_DIR)
 	$(V)$(ECHO) [ BIN ] $(notdir $@)
-	$(V)$(BIN) -j ._itcram_hot -j ._ram_exec -j ._extflash -j .overlay_nes_fceu_itcm -j .overlay_nes_fceu -j .overlay_cps1_itcm -j .overlay_cps1 -j .overlay_mvs_itcm -j .overlay_mvs $< $@
+	$(V)$(BIN) -j ._itcram_hot -j ._ram_exec -j ._extflash -j .overlay_nes_fceu_itcm -j .overlay_nes_fceu -j .overlay_cps1_itcm -j .overlay_cps1 -j .overlay_mvs_itcm -j .overlay_mvs -j .overlay_snes_itcm -j .overlay_snes $< $@
 
 $(BUILD_DIR)/$(TARGET)_intflash.bin: $(BUILD_DIR)/$(TARGET).elf | $(BUILD_DIR)
 	$(V)$(ECHO) [ BIN ] $(notdir $@)

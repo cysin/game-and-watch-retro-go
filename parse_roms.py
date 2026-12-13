@@ -24,6 +24,7 @@ SAVE_SIZES = {
     "nes": 24 * 1024,    # fallback; overridden by nesmapper.py
     "cps1": 32 * 1024,   # LZSS4K+RLE v3 compressed savestate
     "neogeo": 128 * 1024, # LZSS4K+RLE MVSS compressed savestate (~25-30 KB typical)
+    "snes": 160 * 1024,  # LZSS4K+RLE SNSS compressed savestate (~22-105 KB typical + SRAM)
 }
 
 SYSTEM_PROTO_TEMPLATE = """\
@@ -495,6 +496,7 @@ class ROMParser:
         romdef.setdefault("cps1", {})
         romdef.setdefault("neogeo", {})
         romdef.setdefault("neogeo_bios", {})
+        romdef.setdefault("snes", {})
 
         # Auto-pack raw CPS1 .zip archives into .cps1x bundles when cps1_pack is built
         cps1_packer = Path("tools/cps1_packer/cps1_pack")
@@ -505,6 +507,16 @@ class ROMParser:
                 if not out_cps1x.exists() or zf.stat().st_mtime > out_cps1x.stat().st_mtime:
                     print(f"[ CPS1-PACK ] {zf.name} -> {out_cps1x.name}")
                     subprocess.check_call([str(cps1_packer), str(zf), str(out_cps1x), "--hd"])
+
+        # Auto-pack raw SNES .sfc/.smc ROMs into 8KB LZ4-HC .snesx bundles when snes_pack is built
+        snes_packer = Path("tools/snes_packer/snes_pack")
+        snes_dir = Path("roms/snes")
+        if snes_dir.exists() and snes_packer.exists():
+            for sf in sorted(list(snes_dir.glob("*.sfc")) + list(snes_dir.glob("*.smc"))):
+                out_snesx = sf.with_suffix(".snesx")
+                if not out_snesx.exists() or sf.stat().st_mtime > out_snesx.stat().st_mtime:
+                    print(f"[ SNES-PACK ] {sf.name} -> {out_snesx.name}")
+                    subprocess.check_call([str(snes_packer), str(sf), str(out_snesx)])
 
         # Recreate build/mappers.h cleanly
         mappers_file = Path("build/mappers.h")
@@ -601,9 +613,27 @@ class ROMParser:
             print("Error: Found .mvsx ROMs in roms/neogeo/ but missing shared BIOS roms/neogeo/mvs_bios.bin!")
             sys.exit(1)
 
+        # Super NES (.snesx 8KB LZ4-HC paged XIP bundles)
+        sys_save, save_sz, snes_rom_sz, current_id, _ = self.generate_system(
+            "Core/Src/retro-go/snes_roms.c",
+            "Super Nintendo Entertainment System",
+            "snes_system",
+            "snes",
+            ["snesx"],
+            "SAVE_SNES_",
+            romdef["snes"],
+            "CHT_SNES_",
+            current_id,
+        )
+        total_save_size += save_sz
+        total_rom_size += snes_rom_sz
+        larger_save_size = max(larger_save_size, sys_save)
+        if snes_rom_sz > 0:
+            build_config += "#define ENABLE_EMULATOR_SNES\n"
+
         total_size = total_save_size + total_rom_size
         if total_size == 0:
-            print("No roms found! Add .nes, .cps1x, or .mvsx ROMs under roms/")
+            print("No roms found! Add .nes, .cps1x, .mvsx, or .snesx ROMs under roms/")
             sys.exit(1)
 
         if self.args.verbose:

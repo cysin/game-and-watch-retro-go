@@ -9,6 +9,7 @@ typedef enum {
     EMU_ID_NES     = 1,
     EMU_ID_CPS1    = 2,
     EMU_ID_MVS     = 3,
+    EMU_ID_SNES    = 4,
 } emu_id_t;
 
 typedef struct {

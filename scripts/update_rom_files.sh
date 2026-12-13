@@ -13,7 +13,7 @@ if [[ ! -e $TMPFILE ]]; then
 	exit 1
 fi
 
-find ${@:2} -type f \( -iname \*.nes -o -iname \*.fds -o -iname \*.nsf -o -iname \*.cps1x -o -iname \*.mvsx -o -iname \*.bin -o -iname \*.zip -o -iname \*.cht -o -iname \*.ggcodes \) | sort > "${TMPFILE}" 2> /dev/null
+find ${@:2} -type f \( -iname \*.nes -o -iname \*.fds -o -iname \*.nsf -o -iname \*.cps1x -o -iname \*.mvsx -o -iname \*.snesx -o -iname \*.sfc -o -iname \*.smc -o -iname \*.bin -o -iname \*.zip -o -iname \*.cht -o -iname \*.ggcodes \) | sort > "${TMPFILE}" 2> /dev/null
 #find ${@:2} -type f | sort > "${TMPFILE}" 2> /dev/null
 
 if ! diff -q ${TMPFILE} ${filelist} > /dev/null 2> /dev/null; then

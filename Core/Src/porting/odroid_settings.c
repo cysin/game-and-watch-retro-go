@@ -20,7 +20,8 @@
 
 #define CONFIG_MAGIC      0xcafef00dU
 #define CONFIG_VERSION_10 10U
-#define CONFIG_VERSION    11U
+#define CONFIG_VERSION_11 11U
+#define CONFIG_VERSION    12U
 
 #define CONFIG_ROM_SLOTS  ((ROM_COUNT) > 192 ? 192 : ((ROM_COUNT) > 0 ? (ROM_COUNT) : 1))
 
@@ -122,6 +123,7 @@ static const persistent_config_t persistent_config_default = {
         { ODROID_DISPLAY_SCALING_CUSTOM, ODROID_DISPLAY_FILTER_SHARP },
         { ODROID_DISPLAY_SCALING_FULL,   ODROID_DISPLAY_FILTER_SHARP },
         { ODROID_DISPLAY_SCALING_FULL,   ODROID_DISPLAY_FILTER_SHARP },
+        { ODROID_DISPLAY_SCALING_FIT,    ODROID_DISPLAY_FILTER_SHARP },
     },
     .rom = {{ 0 }},
 };
@@ -166,6 +168,27 @@ void odroid_settings_init(void)
         persistent_config_ram.cps1_z80_mute_skip = v10.cps1_z80_mute_skip ? 1u : 0u;
         if (v10.auto_dim_mode <= 2)                       persistent_config_ram.auto_dim_mode = v10.auto_dim_mode;
         if (v10.ingame_sleep_mode <= 2)                   persistent_config_ram.ingame_sleep_mode = v10.ingame_sleep_mode;
+    } else if (persistent_config_ram.version == CONFIG_VERSION_11) {
+        /* Smooth v11 -> v12 migration (APPID_SNES added): preserve all global preferences */
+        persistent_config_t v11;
+        memcpy(&v11, &persistent_config_flash, sizeof(v11));
+        odroid_settings_reset();
+        if (v11.backlight < ODROID_BACKLIGHT_LEVEL_COUNT) persistent_config_ram.backlight = v11.backlight;
+        if (v11.volume <= ODROID_AUDIO_VOLUME_MAX)        persistent_config_ram.volume = v11.volume;
+        if (v11.colors < gui_colors_count)                persistent_config_ram.colors = v11.colors;
+        if (v11.font < gui_font_count)                    persistent_config_ram.font = v11.font;
+        if (v11.turbo_buttons <= 3)                       persistent_config_ram.turbo_buttons = v11.turbo_buttons;
+        if (v11.turbo_interval <= 4)                      persistent_config_ram.turbo_interval = v11.turbo_interval;
+        if (v11.nes_gametime_mode <= 1)                   persistent_config_ram.nes_gametime_mode = v11.nes_gametime_mode;
+        if (v11.cps1_gametime_mode <= 3)                  persistent_config_ram.cps1_gametime_mode = v11.cps1_gametime_mode;
+        if (v11.power_profile <= 2)                       persistent_config_ram.power_profile = v11.power_profile;
+        if (v11.nes_audio_rate <= 1)                      persistent_config_ram.nes_audio_rate = v11.nes_audio_rate;
+        persistent_config_ram.cps1_z80_mute_skip = v11.cps1_z80_mute_skip ? 1u : 0u;
+        if (v11.auto_dim_mode <= 2)                       persistent_config_ram.auto_dim_mode = v11.auto_dim_mode;
+        if (v11.ingame_sleep_mode <= 2)                   persistent_config_ram.ingame_sleep_mode = v11.ingame_sleep_mode;
+        persistent_config_ram.battery_hud_off = v11.battery_hud_off ? 1u : 0u;
+        persistent_config_ram.debug_clock_always_on = v11.debug_clock_always_on;
+        persistent_config_ram.multisync_debug = v11.multisync_debug;
     } else if (persistent_config_ram.version != CONFIG_VERSION) {
         odroid_settings_reset();
     } else {
@@ -217,6 +240,7 @@ void odroid_settings_rom_ensure_init(uint32_t rom_id, bool is_cps1, uint8_t cps1
     rc->turbo_cfg = (uint8_t)(tb | (sp << 2) | (gt << 5));
     rc->power_override = 0u; /* Global */
     rc->nes_oc_mode = 0u;
+    rc->turbo_ext = 0u;
 
     if (is_cps1) {
         rc->video_cfg = cps1_default_disp & 0x0Fu;
@@ -347,6 +371,27 @@ void odroid_settings_turbo_buttons_set(int8_t turbo_buttons)
         rc->turbo_cfg = (uint8_t)((rc->turbo_cfg & ~3u) | v);
     } else {
         persistent_config_ram.turbo_buttons = v;
+    }
+}
+
+uint8_t odroid_settings_turbo_mask_get(void)
+{
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+        return (uint8_t)((rc->turbo_cfg & 3u) | ((rc->turbo_ext & 0x0Fu) << 2));
+    }
+    return (uint8_t)(odroid_settings_turbo_buttons_get() & 3u);
+}
+
+void odroid_settings_turbo_mask_set(uint8_t mask)
+{
+    mask &= 0x3Fu;
+    rom_config_t *rc = active_rom_cfg();
+    if (rc && (rc->flags & ROM_FLAG_CONFIGURED)) {
+        rc->turbo_cfg = (uint8_t)((rc->turbo_cfg & ~3u) | (mask & 3u));
+        rc->turbo_ext = (uint8_t)((mask >> 2) & 0x0Fu);
+    } else {
+        persistent_config_ram.turbo_buttons = mask & 3u;
     }
 }
 

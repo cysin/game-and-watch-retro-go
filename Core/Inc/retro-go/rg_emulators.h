@@ -41,9 +41,9 @@ typedef struct {
 } retro_emulator_file_t;
 
 typedef struct {
-    char system_name[32];
+    char system_name[48];
     //char dirname[16];
-    char ext[4];
+    char ext[8];
     uint16_t crc_offset;
     uint16_t partition;
     struct {

@@ -379,8 +379,8 @@ void gui_draw_status(tab_t *tab)
     njemu_ui_fill_rect(0, BROWSER_HDR_H - 1, ODROID_SCREEN_WIDTH, 1, sel_c);
 
     int tx = 4;
-    int pill_pad = (gui.tabcount >= 4) ? 6 : 8;
-    int pill_gap = (gui.tabcount >= 4) ? 2 : 3;
+    int pill_pad = (gui.tabcount >= 5) ? 4 : ((gui.tabcount >= 4) ? 6 : 8);
+    int pill_gap = (gui.tabcount >= 5) ? 1 : ((gui.tabcount >= 4) ? 2 : 3);
     for (int i = 0; i < gui.tabcount; i++) {
         tab_t *t = gui.tabs[i];
         if (!t) continue;
@@ -393,8 +393,8 @@ void gui_draw_status(tab_t *tab)
         char pill[24];
         snprintf(pill, sizeof(pill), "%.8s %u", t->name, (unsigned)(count & 0xFFFF));
         int pw = i18n_get_text_width(pill, curr_lang) + pill_pad;
-        if (pw < 22) pw = 22;
-        if (tx + pw > 218) break;
+        if (pw < 18) pw = 18;
+        if (tx + pw > 224) break;
 
         uint16_t pbg = active ? sel_c  : surface_c;
         uint16_t pfg = active ? bg_c   : text_c;

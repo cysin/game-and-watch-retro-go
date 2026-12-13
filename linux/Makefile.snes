@@ -1,0 +1,27 @@
+CC ?= gcc
+CFLAGS = -O2 -g -Wall -Wextra -Werror -DSNES_HOST_TEST -I../snes_core
+SAN_FLAGS ?=
+
+SNES_SRCS = \
+	../snes_core/snes_mem.c \
+	../snes_core/snes_cpu.c \
+	../snes_core/snes_dma.c \
+	../snes_core/snes_ppu.c \
+	../snes_core/snes_smp.c \
+	../snes_core/snes_dsp.c \
+	../snes_core/snes_cheat.c \
+	../snes_core/snes_state.c
+
+all: build/test_snes
+
+build/test_snes: test_snes.c $(SNES_SRCS) ../snes_core/snes.h ../snes_core/snes_internal.h ../snes_core/snes_xip_format.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SAN_FLAGS) test_snes.c $(SNES_SRCS) -o $@
+
+test: build/test_snes
+	./build/test_snes
+
+clean:
+	rm -f build/test_snes
+
+.PHONY: all test clean

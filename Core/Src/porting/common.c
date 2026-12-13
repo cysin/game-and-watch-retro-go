@@ -132,6 +132,10 @@ bool common_emu_frame_loop(void){
             break;
     }
     frame_integrator += (elapsed_10us - frame_time_10us);
+    if (app->speedupEnabled == SPEEDUP_1x) {
+        if (frame_integrator < 0) frame_integrator = 0;
+        if (frame_integrator > (frame_time_10us << 2)) frame_integrator = frame_time_10us << 2;
+    }
     if(frame_integrator > frame_time_10us << 1) common_emu_state.skip_frames = 2;
     else if(frame_integrator > frame_time_10us) common_emu_state.skip_frames = 1;
     else if(frame_integrator < -frame_time_10us) common_emu_state.pause_frames = 1;
@@ -387,14 +391,18 @@ void common_emu_input_loop_handle_turbo(odroid_gamepad_state_t *joystick) {
     uint8_t idx = odroid_settings_turbo_interval_get();
     if (idx > 4) idx = 2;
 
-    uint8_t turbo_buttons = odroid_settings_turbo_buttons_get();
+    uint8_t turbo_mask = odroid_settings_turbo_mask_get();
     bool any_turbo_held =
-        (joystick->values[ODROID_INPUT_A] && (turbo_buttons & 1)) ||
-        (joystick->values[ODROID_INPUT_B] && (turbo_buttons & 2)) ||
+        (joystick->values[ODROID_INPUT_A]      && (turbo_mask & TURBO_PHYS_A))      ||
+        (joystick->values[ODROID_INPUT_B]      && (turbo_mask & TURBO_PHYS_B))      ||
+        (joystick->values[ODROID_INPUT_Y]      && (turbo_mask & TURBO_PHYS_SELECT)) ||
+        (joystick->values[ODROID_INPUT_X]      && (turbo_mask & TURBO_PHYS_START))  ||
+        (joystick->values[ODROID_INPUT_START]  && (turbo_mask & TURBO_PHYS_GAME))   ||
+        (joystick->values[ODROID_INPUT_SELECT] && (turbo_mask & TURBO_PHYS_TIME))   ||
         joystick->values[ODROID_INPUT_START] ||
         joystick->values[ODROID_INPUT_SELECT];
 
-    /* Reset phase on fresh press so taps & A+B combos fire immediately for >=2 frames */
+    /* Reset phase on fresh press so taps & combos fire immediately for >=2 frames */
     if (any_turbo_held && !common_turbo_prev_held) {
         common_turbo_frame = 0;
     }
@@ -404,11 +412,13 @@ void common_emu_input_loop_handle_turbo(odroid_gamepad_state_t *joystick) {
     common_turbo_pulse = ((mask_tbl[idx] >> phase) & 1u) != 0;
     common_turbo_frame++;
 
-    if (joystick->values[ODROID_INPUT_A] && (turbo_buttons & 1)) {
-        joystick->values[ODROID_INPUT_A] = common_turbo_pulse ? 1 : 0;
-    }
-    if (joystick->values[ODROID_INPUT_B] && (turbo_buttons & 2)) {
-        joystick->values[ODROID_INPUT_B] = common_turbo_pulse ? 1 : 0;
+    if (!common_turbo_pulse && turbo_mask != 0u) {
+        if (turbo_mask & TURBO_PHYS_A)      joystick->values[ODROID_INPUT_A]      = 0;
+        if (turbo_mask & TURBO_PHYS_B)      joystick->values[ODROID_INPUT_B]      = 0;
+        if (turbo_mask & TURBO_PHYS_SELECT) joystick->values[ODROID_INPUT_Y]      = 0;
+        if (turbo_mask & TURBO_PHYS_START)  joystick->values[ODROID_INPUT_X]      = 0;
+        if (turbo_mask & TURBO_PHYS_GAME)   joystick->values[ODROID_INPUT_START]  = 0;
+        if (turbo_mask & TURBO_PHYS_TIME)   joystick->values[ODROID_INPUT_SELECT] = 0;
     }
 }
 

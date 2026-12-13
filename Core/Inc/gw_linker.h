@@ -73,3 +73,13 @@ extern void * _OVERLAY_MVS_BSS_START[];
 extern uint8_t _OVERLAY_MVS_BSS_SIZE;
 extern uint8_t _MVS_FREE_RAM_START[];
 extern uint8_t _MVS_FREE_RAM_SIZE;
+
+// Super NES (SNES) overlays (ITCM zero-wait hot code + AXI RAM_EMU)
+extern void * _OVERLAY_SNES_ITCM_LOAD_START[];
+extern uint8_t _OVERLAY_SNES_ITCM_SIZE;
+extern void * _OVERLAY_SNES_LOAD_START[];
+extern uint8_t _OVERLAY_SNES_SIZE;
+extern void * _OVERLAY_SNES_BSS_START[];
+extern uint8_t _OVERLAY_SNES_BSS_SIZE;
+extern uint8_t _SNES_FREE_RAM_START[];
+extern uint8_t _SNES_FREE_RAM_SIZE;
