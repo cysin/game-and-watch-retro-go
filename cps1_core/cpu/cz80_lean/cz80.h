@@ -51,12 +51,28 @@ extern "C" {
 #define Cz80_Set_INPort        Cz80_MVS_Set_INPort
 #define Cz80_Set_OUTPort       Cz80_MVS_Set_OUTPort
 #define Cz80_Set_IRQ_Callback  Cz80_MVS_Set_IRQ_Callback
+#elif defined(CZ80_PREFIX_GENESIS)
+#define CZ80                   CZ80_GEN
+#define Cz80_Init              Cz80_GEN_Init
+#define Cz80_Reset             Cz80_GEN_Reset
+#define Cz80_Exec              Cz80_GEN_Exec
+#define Cz80_Set_IRQ           Cz80_GEN_Set_IRQ
+#define Cz80_Get_Reg           Cz80_GEN_Get_Reg
+#define Cz80_Set_Reg           Cz80_GEN_Set_Reg
+#define Cz80_Set_Fetch         Cz80_GEN_Set_Fetch
+#define Cz80_Set_ReadB         Cz80_GEN_Set_ReadB
+#define Cz80_Set_WriteB        Cz80_GEN_Set_WriteB
+#define Cz80_Set_INPort        Cz80_GEN_Set_INPort
+#define Cz80_Set_OUTPort       Cz80_GEN_Set_OUTPort
+#define Cz80_Set_IRQ_Callback  Cz80_GEN_Set_IRQ_Callback
 #endif
 
 #ifndef CZ80_ITCM_FN
 #ifdef TARGET_GNW
 #ifdef CZ80_PREFIX_MVS
 #define CZ80_ITCM_FN     __attribute__((section(".itcm_mvs")))
+#elif defined(CZ80_PREFIX_GENESIS)
+#define CZ80_ITCM_FN     __attribute__((section(".itcm_gen")))
 #else
 #define CZ80_ITCM_FN     __attribute__((section(".itcm_emu")))
 #endif
@@ -69,6 +85,8 @@ extern "C" {
 #ifdef TARGET_GNW
 #ifdef CZ80_PREFIX_MVS
 #define CZ80_DTCM_VAR    __attribute__((section(".dtcm_mvs")))
+#elif defined(CZ80_PREFIX_GENESIS)
+#define CZ80_DTCM_VAR    __attribute__((section(".dtcm_gen")))
 #else
 #define CZ80_DTCM_VAR    __attribute__((section(".dtcm_emu")))
 #endif

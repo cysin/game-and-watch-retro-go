@@ -48,12 +48,34 @@ extern "C" {
 #define C68k_Set_WriteW        C68k_MVS_Set_WriteW
 #define C68k_Set_IRQ_Callback  C68k_MVS_Set_IRQ_Callback
 #define C68k_Set_Reset_Callback C68k_MVS_Set_Reset_Callback
+#elif defined(C68K_BUS_GENESIS)
+#define C68K                   C68K_GEN
+#define C68k_Init              C68k_GEN_Init
+#define C68k_Reset             C68k_GEN_Reset
+#define C68k_Exec              C68k_GEN_Exec
+#define C68k_Set_IRQ           C68k_GEN_Set_IRQ
+#define C68k_Get_Reg           C68k_GEN_Get_Reg
+#define C68k_Set_Reg           C68k_GEN_Set_Reg
+#define C68k_Set_Fetch         C68k_GEN_Set_Fetch
+#define C68k_Set_Fast_CPS1_Bus C68k_GEN_Set_Fast_CPS1_Bus
+#define C68k_Set_Fast_MVS_Bus  C68k_GEN_Set_Fast_MVS_Bus
+#define C68k_Set_Fast_GEN_Bus  C68k_GEN_Set_Fast_GEN_Bus
+#define C68k_Set_ReadB         C68k_GEN_Set_ReadB
+#define C68k_Set_ReadW         C68k_GEN_Set_ReadW
+#define C68k_Set_ReadB_PC_Relative C68k_GEN_Set_ReadB_PC_Relative
+#define C68k_Set_ReadW_PC_Relative C68k_GEN_Set_ReadW_PC_Relative
+#define C68k_Set_WriteB        C68k_GEN_Set_WriteB
+#define C68k_Set_WriteW        C68k_GEN_Set_WriteW
+#define C68k_Set_IRQ_Callback  C68k_GEN_Set_IRQ_Callback
+#define C68k_Set_Reset_Callback C68k_GEN_Set_Reset_Callback
 #endif
 
 #ifndef C68K_ITCM_FN
 #ifdef TARGET_GNW
 #ifdef C68K_BUS_MVS
 #define C68K_ITCM_FN  __attribute__((section(".itcm_mvs")))
+#elif defined(C68K_BUS_GENESIS)
+#define C68K_ITCM_FN  __attribute__((section(".itcm_gen")))
 #else
 #define C68K_ITCM_FN  __attribute__((section(".itcm_emu")))
 #endif
@@ -66,6 +88,8 @@ extern "C" {
 #ifdef TARGET_GNW
 #ifdef C68K_BUS_MVS
 #define C68K_DTCM_VAR __attribute__((section(".dtcm_mvs")))
+#elif defined(C68K_BUS_GENESIS)
+#define C68K_DTCM_VAR __attribute__((section(".dtcm_gen")))
 #else
 #define C68K_DTCM_VAR __attribute__((section(".dtcm_emu")))
 #endif
@@ -166,6 +190,11 @@ typedef struct c68k_t {
 
     uintptr_t BasePC;
     uintptr_t Fetch[C68K_FETCH_BANK];
+#ifdef C68K_BUS_GENESIS
+    uintptr_t FetchLo;
+    UINT32    FetchSpan;
+    void    (*Gen_Fetch_Miss)(struct c68k_t *cpu, UINT32 pc);
+#endif
 
     UINT8  (*Read_Byte)(UINT32 address);
     UINT16 (*Read_Word)(UINT32 address);
@@ -192,6 +221,10 @@ void   C68k_Set_Fast_CPS1_Bus(c68k_struc *cpu, const UINT8 *rom, UINT32 rom_size
 void   C68k_Set_Fast_MVS_Bus(c68k_struc *cpu, const UINT8 *prom, UINT32 prom_size,
                              const UINT8 *bank_ptr, UINT32 bank_size, UINT8 *wram,
                              const UINT8 *bios, const UINT8 *vec_rom);
+#ifdef C68K_BUS_GENESIS
+void   C68k_Set_Fast_GEN_Bus(c68k_struc *cpu, UINT8 *wram,
+                             void (*fetch_miss)(c68k_struc *cpu, UINT32 pc));
+#endif
 void   C68k_Set_ReadB(c68k_struc *cpu, UINT8 (*Func)(UINT32 address));
 void   C68k_Set_ReadW(c68k_struc *cpu, UINT16 (*Func)(UINT32 address));
 void   C68k_Set_ReadB_PC_Relative(c68k_struc *cpu, UINT8 (*Func)(UINT32 address));

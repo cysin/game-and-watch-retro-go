@@ -83,3 +83,13 @@ extern void * _OVERLAY_SNES_BSS_START[];
 extern uint8_t _OVERLAY_SNES_BSS_SIZE;
 extern uint8_t _SNES_FREE_RAM_START[];
 extern uint8_t _SNES_FREE_RAM_SIZE;
+
+// Sega Genesis / Mega Drive overlays (ITCM zero-wait hot code + AXI RAM_EMU)
+extern void * _OVERLAY_GEN_ITCM_LOAD_START[];
+extern uint8_t _OVERLAY_GEN_ITCM_SIZE;
+extern void * _OVERLAY_GEN_LOAD_START[];
+extern uint8_t _OVERLAY_GEN_SIZE;
+extern void * _OVERLAY_GEN_BSS_START[];
+extern uint8_t _OVERLAY_GEN_BSS_SIZE;
+extern uint8_t _GEN_FREE_RAM_START[];
+extern uint8_t _GEN_FREE_RAM_SIZE;

@@ -191,6 +191,128 @@ void c68k_fast_write32pd(c68k_struc *CPU, UINT32 a, UINT32 d) {
     c68k_fast_write16(CPU, a + 2u, (UINT16)d);
     c68k_fast_write16(CPU, a, (UINT16)(d >> 16));
 }
+#elif defined(C68K_BUS_GENESIS)
+/* Genesis / Mega Drive fast bus:
+ *   0xE00000..0xFFFFFF : 64 KB mirrored WRAM (pre-byteswapped 16-bit)
+ *   0x000000..0x3FFFFF : 256 x 16 KB ROM page table in CPU->Fetch[a >> 14]
+ *                        (direct XIP or LZ4-cached slot; 0 => route to SRAM/EEPROM/SSF2/cheat/miss!) */
+static C68K_ITCM_FN __attribute__((noinline))
+UINT8 c68k_fast_read8(c68k_struc *CPU, UINT32 a) {
+    a &= 0x00ffffffu;
+    if (__builtin_expect(a >= 0x00e00000u, 1))
+        return CPU->fast_wram[(a & 0xffffu) ^ 1u];
+    if (__builtin_expect(a < 0x00400000u, 1)) {
+        uintptr_t pg = CPU->Fetch[a >> 14];
+        if (__builtin_expect(pg != 0u, 1))
+            return ((const UINT8 *)pg)[(a & 0x3fffu) ^ 1u];
+    }
+    return CPU->Read_Byte(a);
+}
+static C68K_ITCM_FN __attribute__((noinline))
+UINT16 c68k_fast_read16(c68k_struc *CPU, UINT32 a) {
+    a &= 0x00fffffeu;
+    if (__builtin_expect(a >= 0x00e00000u, 1))
+        return *(const UINT16 *)(CPU->fast_wram + (a & 0xffffu));
+    if (__builtin_expect(a < 0x00400000u, 1)) {
+        uintptr_t pg = CPU->Fetch[a >> 14];
+        if (__builtin_expect(pg != 0u, 1))
+            return *(const UINT16 *)((const UINT8 *)pg + (a & 0x3ffeu));
+    }
+    return CPU->Read_Word(a);
+}
+static C68K_ITCM_FN __attribute__((noinline))
+UINT32 c68k_fast_read32(c68k_struc *CPU, UINT32 a) {
+    a &= 0x00fffffeu;
+    if (__builtin_expect(a >= 0x00e00000u, 1)) {
+        UINT32 off = a & 0xffffu;
+        if (__builtin_expect((off & 3u) == 0u, 1))
+            return c68k_swap_words32(*(const UINT32 *)(CPU->fast_wram + off));
+        return ((UINT32)*(const UINT16 *)(CPU->fast_wram + off) << 16)
+             | *(const UINT16 *)(CPU->fast_wram + ((off + 2u) & 0xffffu));
+    }
+    if (__builtin_expect(a < 0x00400000u, 1)) {
+        UINT32 off = a & 0x3ffeu;
+        uintptr_t pg = CPU->Fetch[a >> 14];
+        if (__builtin_expect(pg != 0u && off < 0x3ffeu, 1)) {
+            if (__builtin_expect((off & 3u) == 0u, 1))
+                return c68k_swap_words32(*(const UINT32 *)((const UINT8 *)pg + off));
+            return ((UINT32)*(const UINT16 *)((const UINT8 *)pg + off) << 16)
+                 | *(const UINT16 *)((const UINT8 *)pg + off + 2u);
+        }
+    }
+    return ((UINT32)c68k_fast_read16(CPU, a) << 16) | c68k_fast_read16(CPU, a + 2u);
+}
+static C68K_ITCM_FN __attribute__((noinline))
+void c68k_fast_write8(c68k_struc *CPU, UINT32 a, UINT8 d) {
+    a &= 0x00ffffffu;
+    if (__builtin_expect(a >= 0x00e00000u, 1)) {
+        CPU->fast_wram[(a & 0xffffu) ^ 1u] = d;
+        return;
+    }
+    CPU->Write_Byte(a, d);
+}
+static C68K_ITCM_FN __attribute__((noinline))
+void c68k_fast_write16(c68k_struc *CPU, UINT32 a, UINT16 d) {
+    a &= 0x00fffffeu;
+    if (__builtin_expect(a >= 0x00e00000u, 1)) {
+        *(UINT16 *)(CPU->fast_wram + (a & 0xffffu)) = d;
+        return;
+    }
+    CPU->Write_Word(a, d);
+}
+static C68K_ITCM_FN __attribute__((noinline))
+void c68k_fast_write32(c68k_struc *CPU, UINT32 a, UINT32 d) {
+    a &= 0x00fffffeu;
+    if (__builtin_expect(a >= 0x00e00000u, 1)) {
+        UINT32 off = a & 0xffffu;
+        if (__builtin_expect((off & 3u) == 0u, 1)) {
+            *(UINT32 *)(CPU->fast_wram + off) = c68k_swap_words32(d);
+            return;
+        }
+        *(UINT16 *)(CPU->fast_wram + off) = (UINT16)(d >> 16);
+        *(UINT16 *)(CPU->fast_wram + ((off + 2u) & 0xffffu)) = (UINT16)d;
+        return;
+    }
+    c68k_fast_write16(CPU, a, (UINT16)(d >> 16));
+    c68k_fast_write16(CPU, a + 2u, (UINT16)d);
+}
+static C68K_ITCM_FN __attribute__((noinline))
+void c68k_fast_write32pd(c68k_struc *CPU, UINT32 a, UINT32 d) {
+    a &= 0x00fffffeu;
+    if (__builtin_expect(a >= 0x00e00000u, 1)) {
+        UINT32 off = a & 0xffffu;
+        if (__builtin_expect((off & 3u) == 0u, 1)) {
+            *(UINT32 *)(CPU->fast_wram + off) = c68k_swap_words32(d);
+            return;
+        }
+        *(UINT16 *)(CPU->fast_wram + ((off + 2u) & 0xffffu)) = (UINT16)d;
+        *(UINT16 *)(CPU->fast_wram + off) = (UINT16)(d >> 16);
+        return;
+    }
+    c68k_fast_write16(CPU, a + 2u, (UINT16)d);
+    c68k_fast_write16(CPU, a, (UINT16)(d >> 16));
+}
+static C68K_ITCM_FN __attribute__((noinline))
+uintptr_t c68k_gen_set_pc(c68k_struc *CPU, UINT32 pc24) {
+    pc24 &= 0x00fffffeu;
+    if (__builtin_expect(pc24 < 0x00400000u, 1)) {
+        uintptr_t pg = CPU->Fetch[pc24 >> 14];
+        if (__builtin_expect(pg != 0u, 1)) {
+            CPU->BasePC    = pg - (uintptr_t)(pc24 & 0x003fc000u);
+            CPU->FetchLo   = pg;
+            CPU->FetchSpan = 16384u;
+            return CPU->BasePC + (uintptr_t)pc24;
+        }
+    } else if (pc24 >= 0x00e00000u) {
+        uintptr_t wram = (uintptr_t)CPU->fast_wram;
+        CPU->BasePC    = wram - (uintptr_t)(pc24 & 0x00ff0000u);
+        CPU->FetchLo   = wram;
+        CPU->FetchSpan = 65536u;
+        return CPU->BasePC + (uintptr_t)pc24;
+    }
+    CPU->Gen_Fetch_Miss(CPU, pc24);
+    return CPU->PC;
+}
 #else /* CPS1 fast bus */
 static C68K_ITCM_FN __attribute__((noinline))
 UINT8 c68k_fast_read8(c68k_struc *CPU, UINT32 a) {
@@ -364,10 +486,15 @@ void c68k_fast_write32pd(c68k_struc *CPU, UINT32 a, UINT32 d) {
 
 #define GET_PC()				((UINT32)(PC - CPU->BasePC))
 
+#ifdef C68K_BUS_GENESIS
+#define SET_PC(A)															\
+	do { PC = c68k_gen_set_pc(CPU, (UINT32)(A)); } while (0);
+#else
 #define SET_PC(A)															\
 	do { UINT32 _pc = (UINT32)(A) & 0x00ffffffu; 							\
 	CPU->BasePC = CPU->Fetch[(_pc >> C68K_FETCH_SFT) & C68K_FETCH_MASK];	\
 	PC = (uintptr_t)_pc + CPU->BasePC; } while (0);
+#endif
 
 #define ADJUST_PC()				PC -= CPU->BasePC;
 
@@ -422,6 +549,7 @@ void c68k_fast_write32pd(c68k_struc *CPU, UINT32 a, UINT32 d) {
 		if (CPU->IRQState == HOLD_LINE)										\
 			CPU->IRQState = CLEAR_LINE;										\
 		CPU->IRQLine = 0;													\
+		CPU->HaltState = 0;													\
 		SWAP_SP()															\
 		res = CPU->Interrupt_CallBack(adr);									\
 		EXCEPTION(res)														\

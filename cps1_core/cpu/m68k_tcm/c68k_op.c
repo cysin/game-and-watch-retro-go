@@ -1559,7 +1559,11 @@ OP(swap_32) { EA_READ_D(32, Y, res);
 	EA_WRITE_RESULT(32, D, Y)
 	RET(4) }
 OP(tas_8_d) { TAS(D, D) }
+#ifdef C68K_BUS_GENESIS
+OP(tas_8_m) { EA_READ_M(8, Y, res) FLAGS(8) RET(TAS_CLOCKS_M + EA_CLOCKS_M_8) }
+#else
 OP(tas_8_m) { TAS(M, M) }
+#endif
 OP(trap) { SWAP_SP()
 	res = C68K_TRAP_BASE_EX + (Opcode & 0x0f);
 	EXCEPTION(res)

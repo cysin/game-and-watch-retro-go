@@ -6,6 +6,7 @@ Makefile
 !tools/cps1_packer/Makefile
 !tools/mvs_packer/Makefile
 !tools/snes_packer/Makefile
+!tools/gen_packer/Makefile
 Core/Inc/rom_info.h
 Core/Inc/githash.h
 roms
@@ -23,12 +24,14 @@ Core/Src/retro-go/cps1_roms.c
 Core/Src/retro-go/neogeo_roms.c
 Core/Src/retro-go/neogeo_bios.c
 Core/Src/retro-go/snes_roms.c
+Core/Src/retro-go/gen_roms.c
 
 tools/cps1_packer/cps1_pack
 tools/cps1_packer/test_packer
 tools/mvs_packer/mvs_pack
 tools/mvs_packer/test_mvs_packer
 tools/snes_packer/snes_pack
+tools/gen_packer/gen_pack
 
 linux/loaded_nes_rom.c
 

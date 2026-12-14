@@ -1,0 +1,47 @@
+CC ?= gcc
+CFLAGS = -O2 -g -Wall -Wextra -Werror -DGEN_HOST_TEST \
+         -DC68K_BUS_GENESIS -DCZ80_PREFIX_GENESIS -DCZ80_ENCRYPTED_ROM=0 -DCZ80_FETCH_BITS=5 \
+         -I../gen_core -I../cps1_core/cpu/m68k_tcm -I../cps1_core/cpu/cz80_lean
+CPU_CFLAGS = -O2 -g -Wno-unused-label -Wno-unused-variable -Wno-unused-function -Wno-sign-compare \
+             -DC68K_BUS_GENESIS -DCZ80_PREFIX_GENESIS -DCZ80_ENCRYPTED_ROM=0 -DCZ80_FETCH_BITS=5 \
+             -I../cps1_core/cpu/m68k_tcm -I../cps1_core/cpu/cz80_lean
+SAN_FLAGS ?=
+
+GEN_SRCS = \
+	../gen_core/gen_mem.c \
+	../gen_core/gen_vdp.c \
+	../gen_core/gen_ym2612.c \
+	../gen_core/gen_psg.c \
+	../gen_core/gen_cheat.c \
+	../gen_core/gen_state.c \
+	../gen_core/gen_machine.c
+
+GEN_HDRS = ../gen_core/gen.h ../gen_core/gen_internal.h ../gen_core/gen_xip_format.h
+
+all: build/test_gen
+
+build/c68k_gen.o: ../cps1_core/cpu/m68k_tcm/c68k.c ../cps1_core/cpu/m68k_tcm/c68k.h ../cps1_core/cpu/m68k_tcm/c68kmacro.h ../cps1_core/cpu/m68k_tcm/c68k_op.c
+	@mkdir -p build
+	$(CC) $(CPU_CFLAGS) $(SAN_FLAGS) -c $< -o $@
+
+build/c68k_optbl_gen.o: ../cps1_core/cpu/m68k_tcm/c68k_optbl.c ../cps1_core/cpu/m68k_tcm/c68k_optbl.h
+	@mkdir -p build
+	$(CC) $(CPU_CFLAGS) $(SAN_FLAGS) -c $< -o $@
+
+build/cz80_gen.o: ../cps1_core/cpu/cz80_lean/cz80.c ../cps1_core/cpu/cz80_lean/cz80.h
+	@mkdir -p build
+	$(CC) $(CPU_CFLAGS) $(SAN_FLAGS) -c $< -o $@
+
+build/test_gen: test_gen.c $(GEN_SRCS) $(GEN_HDRS) build/c68k_gen.o build/c68k_optbl_gen.o build/cz80_gen.o
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SAN_FLAGS) test_gen.c $(GEN_SRCS) build/c68k_gen.o build/c68k_optbl_gen.o build/cz80_gen.o -lm -o $@
+
+test: build/test_gen
+	$(MAKE) -C ../tools/gen_packer
+	../tools/gen_packer/gen_pack --synthetic build/synth_gen.md --mdx build/synth_gen.mdx
+	./build/test_gen build/synth_gen.md build/synth_gen.mdx
+
+clean:
+	rm -f build/test_gen build/c68k_gen.o build/c68k_optbl_gen.o build/cz80_gen.o build/synth_gen.md build/synth_gen.mdx
+
+.PHONY: all test clean

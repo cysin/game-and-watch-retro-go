@@ -21,7 +21,9 @@
 #define CONFIG_MAGIC      0xcafef00dU
 #define CONFIG_VERSION_10 10U
 #define CONFIG_VERSION_11 11U
-#define CONFIG_VERSION    12U
+#define CONFIG_VERSION_12 12U
+#define CONFIG_VERSION_13 13U
+#define CONFIG_VERSION    14U
 
 #define CONFIG_ROM_SLOTS  ((ROM_COUNT) > 192 ? 192 : ((ROM_COUNT) > 0 ? (ROM_COUNT) : 1))
 
@@ -124,6 +126,7 @@ static const persistent_config_t persistent_config_default = {
         { ODROID_DISPLAY_SCALING_FULL,   ODROID_DISPLAY_FILTER_SHARP },
         { ODROID_DISPLAY_SCALING_FULL,   ODROID_DISPLAY_FILTER_SHARP },
         { ODROID_DISPLAY_SCALING_FIT,    ODROID_DISPLAY_FILTER_SHARP },
+        { ODROID_DISPLAY_SCALING_FULL,   ODROID_DISPLAY_FILTER_SHARP },
     },
     .rom = {{ 0 }},
 };
@@ -168,27 +171,37 @@ void odroid_settings_init(void)
         persistent_config_ram.cps1_z80_mute_skip = v10.cps1_z80_mute_skip ? 1u : 0u;
         if (v10.auto_dim_mode <= 2)                       persistent_config_ram.auto_dim_mode = v10.auto_dim_mode;
         if (v10.ingame_sleep_mode <= 2)                   persistent_config_ram.ingame_sleep_mode = v10.ingame_sleep_mode;
-    } else if (persistent_config_ram.version == CONFIG_VERSION_11) {
-        /* Smooth v11 -> v12 migration (APPID_SNES added): preserve all global preferences */
-        persistent_config_t v11;
-        memcpy(&v11, &persistent_config_flash, sizeof(v11));
+    } else if (persistent_config_ram.version == CONFIG_VERSION_11 ||
+               persistent_config_ram.version == CONFIG_VERSION_12 ||
+               persistent_config_ram.version == CONFIG_VERSION_13) {
+        /* Clean v11/v12/v13 -> v14 migration: preserve all global preferences + app[] scaling,
+         * while cleanly resetting rom[] so added/reordered ROM IDs never inherit stale/0xFF fields. */
+        uint8_t old_ver = persistent_config_ram.version;
+        persistent_config_t old_cfg;
+        memcpy(&old_cfg, &persistent_config_flash, sizeof(old_cfg));
         odroid_settings_reset();
-        if (v11.backlight < ODROID_BACKLIGHT_LEVEL_COUNT) persistent_config_ram.backlight = v11.backlight;
-        if (v11.volume <= ODROID_AUDIO_VOLUME_MAX)        persistent_config_ram.volume = v11.volume;
-        if (v11.colors < gui_colors_count)                persistent_config_ram.colors = v11.colors;
-        if (v11.font < gui_font_count)                    persistent_config_ram.font = v11.font;
-        if (v11.turbo_buttons <= 3)                       persistent_config_ram.turbo_buttons = v11.turbo_buttons;
-        if (v11.turbo_interval <= 4)                      persistent_config_ram.turbo_interval = v11.turbo_interval;
-        if (v11.nes_gametime_mode <= 1)                   persistent_config_ram.nes_gametime_mode = v11.nes_gametime_mode;
-        if (v11.cps1_gametime_mode <= 3)                  persistent_config_ram.cps1_gametime_mode = v11.cps1_gametime_mode;
-        if (v11.power_profile <= 2)                       persistent_config_ram.power_profile = v11.power_profile;
-        if (v11.nes_audio_rate <= 1)                      persistent_config_ram.nes_audio_rate = v11.nes_audio_rate;
-        persistent_config_ram.cps1_z80_mute_skip = v11.cps1_z80_mute_skip ? 1u : 0u;
-        if (v11.auto_dim_mode <= 2)                       persistent_config_ram.auto_dim_mode = v11.auto_dim_mode;
-        if (v11.ingame_sleep_mode <= 2)                   persistent_config_ram.ingame_sleep_mode = v11.ingame_sleep_mode;
-        persistent_config_ram.battery_hud_off = v11.battery_hud_off ? 1u : 0u;
-        persistent_config_ram.debug_clock_always_on = v11.debug_clock_always_on;
-        persistent_config_ram.multisync_debug = v11.multisync_debug;
+        if (old_cfg.backlight < ODROID_BACKLIGHT_LEVEL_COUNT) persistent_config_ram.backlight = old_cfg.backlight;
+        if (old_cfg.volume <= ODROID_AUDIO_VOLUME_MAX)        persistent_config_ram.volume = old_cfg.volume;
+        if (old_cfg.colors < gui_colors_count)                persistent_config_ram.colors = old_cfg.colors;
+        if (old_cfg.font < gui_font_count)                    persistent_config_ram.font = old_cfg.font;
+        if (old_cfg.turbo_buttons <= 3)                       persistent_config_ram.turbo_buttons = old_cfg.turbo_buttons;
+        if (old_cfg.turbo_interval <= 4)                      persistent_config_ram.turbo_interval = old_cfg.turbo_interval;
+        if (old_cfg.nes_gametime_mode <= 1)                   persistent_config_ram.nes_gametime_mode = old_cfg.nes_gametime_mode;
+        if (old_cfg.cps1_gametime_mode <= 3)                  persistent_config_ram.cps1_gametime_mode = old_cfg.cps1_gametime_mode;
+        if (old_cfg.power_profile <= 2)                       persistent_config_ram.power_profile = old_cfg.power_profile;
+        if (old_cfg.nes_audio_rate <= 1)                      persistent_config_ram.nes_audio_rate = old_cfg.nes_audio_rate;
+        persistent_config_ram.cps1_z80_mute_skip = old_cfg.cps1_z80_mute_skip ? 1u : 0u;
+        if (old_cfg.auto_dim_mode <= 2)                       persistent_config_ram.auto_dim_mode = old_cfg.auto_dim_mode;
+        if (old_cfg.ingame_sleep_mode <= 2)                   persistent_config_ram.ingame_sleep_mode = old_cfg.ingame_sleep_mode;
+        persistent_config_ram.battery_hud_off = old_cfg.battery_hud_off ? 1u : 0u;
+        persistent_config_ram.debug_clock_always_on = old_cfg.debug_clock_always_on;
+        persistent_config_ram.multisync_debug = old_cfg.multisync_debug;
+        if (old_ver == CONFIG_VERSION_12) {
+            const uint8_t *flash_bytes = (const uint8_t *)&persistent_config_flash;
+            memcpy(persistent_config_ram.app, flash_bytes + offsetof(persistent_config_t, app), 5u * sizeof(app_config_t));
+        } else if (old_ver == CONFIG_VERSION_13) {
+            memcpy(persistent_config_ram.app, old_cfg.app, sizeof(persistent_config_ram.app));
+        }
     } else if (persistent_config_ram.version != CONFIG_VERSION) {
         odroid_settings_reset();
     } else {
@@ -243,7 +256,7 @@ void odroid_settings_rom_ensure_init(uint32_t rom_id, bool is_cps1, uint8_t cps1
     rc->turbo_ext = 0u;
 
     if (is_cps1) {
-        rc->video_cfg = cps1_default_disp & 0x0Fu;
+        rc->video_cfg = cps1_default_disp;
         if (!persistent_config_ram.cps1_z80_mute_skip) {
             rc->flags |= ROM_FLAG_AUDIO_ALT;
         }

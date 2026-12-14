@@ -339,6 +339,42 @@ SECTIONS
   _OVERLAY_SNES_BSS_SIZE = SIZEOF(.overlay_snes_bss);
   _SNES_FREE_RAM_SIZE = __RAM_EMU_END__ - _SNES_FREE_RAM_START;
 
+  /* ==================== Sega Genesis / Mega Drive Overlays (0-wait ITCM + AXI RAM_EMU, stored in EXTFLASH) ==================== */
+  .overlay_gen_itcm __itcram_end__ : {
+    . = ALIGN(4);
+    build/gen/*.o (.itcm_gen .itcm_gen*)
+    . = ALIGN(4);
+    _OVERLAY_GEN_ITCM_END = .;
+    ASSERT(ABSOLUTE(_OVERLAY_GEN_ITCM_END) <= ORIGIN(ITCMRAM) + LENGTH(ITCMRAM), "Error: GEN ITCM overflow (>64KB)");
+  } AT> EXTFLASH
+  _OVERLAY_GEN_ITCM_LOAD_START = LOADADDR(.overlay_gen_itcm);
+  _OVERLAY_GEN_ITCM_SIZE = SIZEOF(.overlay_gen_itcm);
+
+  .overlay_gen __RAM_EMU_START__ : {
+    . = ALIGN(4);
+    __ram_emu_gen_start__ = .;
+    build/gen/*.o (.data .data* .text .text* .rodata .rodata*)
+    . = ALIGN(4);
+    _OVERLAY_GEN_LOAD_END = .;
+  } AT> EXTFLASH
+  _OVERLAY_GEN_LOAD_START = LOADADDR(.overlay_gen);
+  _OVERLAY_GEN_SIZE = SIZEOF(.overlay_gen);
+
+  .overlay_gen_bss _OVERLAY_GEN_LOAD_END (NOLOAD) : {
+    . = ALIGN(4);
+    _OVERLAY_GEN_BSS_START = .;
+    build/gen/*.o (.bss .bss*)
+    . = ALIGN(4);
+    build/gen/*.o (COMMON)
+    . = ALIGN(16);
+    _GEN_FREE_RAM_START = .;
+    _OVERLAY_GEN_BSS_END = .;
+    __ram_emu_gen_end__ = .;
+    ASSERT(ABSOLUTE(_OVERLAY_GEN_BSS_END) < __RAM_EMU_END__, "Error: GEN BSS overflow (>724KB RAM_EMU)");
+  }
+  _OVERLAY_GEN_BSS_SIZE = SIZEOF(.overlay_gen_bss);
+  _GEN_FREE_RAM_SIZE = __RAM_EMU_END__ - _GEN_FREE_RAM_START;
+
   /* Place this symbol after the last overlay definition */
   .overlay_end : {
     __extflash_end__ = .;
@@ -489,9 +525,9 @@ SECTIONS
   {
     _sbss = .;
     __bss_start__ = _sbss;
-    EXCLUDE_FILE(build/nes_fceu/*.o build/cps1/*.o build/mvs/*.o build/snes/*.o) *(.bss)
-    EXCLUDE_FILE(build/nes_fceu/*.o build/cps1/*.o build/mvs/*.o build/snes/*.o) *(.bss*)
-    EXCLUDE_FILE(build/nes_fceu/*.o build/cps1/*.o build/mvs/*.o build/snes/*.o) *(COMMON)
+    EXCLUDE_FILE(build/nes_fceu/*.o build/cps1/*.o build/mvs/*.o build/snes/*.o build/gen/*.o) *(.bss)
+    EXCLUDE_FILE(build/nes_fceu/*.o build/cps1/*.o build/mvs/*.o build/snes/*.o build/gen/*.o) *(.bss*)
+    EXCLUDE_FILE(build/nes_fceu/*.o build/cps1/*.o build/mvs/*.o build/snes/*.o build/gen/*.o) *(COMMON)
     . = ALIGN(4);
     _ebss = .;
     __bss_end__ = _ebss;
@@ -541,6 +577,17 @@ SECTIONS
     . = ALIGN(16);
     __dtcm_emu_snes_end__ = .;
     ASSERT(ABSOLUTE(__dtcm_emu_snes_end__) <= ABSOLUTE(__dtcm_emu_end__), "Error: SNES DTCM overlay exceeds ._dtcm_emu");
+  }
+
+  /* Mutually exclusive 0-wait DTCM hot BSS for Sega Genesis (overlaid onto ._dtcm_emu, 0 extra DTCM) */
+  ._dtcm_emu_gen __dtcm_emu_start__ (NOLOAD) :
+  {
+    . = ALIGN(16);
+    __dtcm_emu_gen_start__ = .;
+    build/gen/*.o (.dtcm_gen .dtcm_gen*)
+    . = ALIGN(16);
+    __dtcm_emu_gen_end__ = .;
+    ASSERT(ABSOLUTE(__dtcm_emu_gen_end__) <= ABSOLUTE(__dtcm_emu_end__), "Error: GEN DTCM overlay exceeds ._dtcm_emu");
   }
 
   ._persistent (NOLOAD) :

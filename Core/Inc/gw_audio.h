@@ -6,9 +6,9 @@
 extern SAI_HandleTypeDef hsai_BlockA1;
 extern DMA_HandleTypeDef hdma_sai1_a;
 
-// Default to 50Hz as it results in more samples than at 60Hz
+// Sized for native Genesis PAL 52,781 Hz / 50 Hz = 1,056 samples (+headroom = 1,088)
 #define AUDIO_SAMPLE_RATE   (48000)
-#define AUDIO_BUFFER_LENGTH (AUDIO_SAMPLE_RATE / 50)
+#define AUDIO_BUFFER_LENGTH (1088)
 extern uint32_t audio_mute;
 
 typedef enum {

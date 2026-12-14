@@ -25,6 +25,7 @@ SAVE_SIZES = {
     "cps1": 32 * 1024,   # LZSS4K+RLE v3 compressed savestate
     "neogeo": 128 * 1024, # LZSS4K+RLE MVSS compressed savestate (~25-30 KB typical)
     "snes": 160 * 1024,  # LZSS4K+RLE SNSS compressed savestate (~22-105 KB typical + SRAM)
+    "md": 96 * 1024,     # LZSS2K+RLE MDSS compressed savestate (~35-65 KB typical + SRAM)
 }
 
 SYSTEM_PROTO_TEMPLATE = """\
@@ -497,6 +498,7 @@ class ROMParser:
         romdef.setdefault("neogeo", {})
         romdef.setdefault("neogeo_bios", {})
         romdef.setdefault("snes", {})
+        romdef.setdefault("md", {})
 
         # Auto-pack raw CPS1 .zip archives into .cps1x bundles when cps1_pack is built
         cps1_packer = Path("tools/cps1_packer/cps1_pack")
@@ -517,6 +519,19 @@ class ROMParser:
                 if not out_snesx.exists() or sf.stat().st_mtime > out_snesx.stat().st_mtime:
                     print(f"[ SNES-PACK ] {sf.name} -> {out_snesx.name}")
                     subprocess.check_call([str(snes_packer), str(sf), str(out_snesx)])
+
+        # Auto-pack raw Genesis .md/.bin/.smd/.gen ROMs into 16KB LZ4-HC .mdx bundles when gen_pack is built
+        gen_packer = Path("tools/gen_packer/gen_pack")
+        gen_dir = Path("roms/md")
+        if gen_dir.exists() and gen_packer.exists():
+            raw_md = []
+            for pat in ("*.md", "*.bin", "*.smd", "*.gen"):
+                raw_md.extend(gen_dir.glob(pat))
+            for mf in sorted(raw_md):
+                out_mdx = mf.with_suffix(".mdx")
+                if not out_mdx.exists() or mf.stat().st_mtime > out_mdx.stat().st_mtime:
+                    print(f"[ GEN-PACK ] {mf.name} -> {out_mdx.name}")
+                    subprocess.check_call([str(gen_packer), str(mf), str(out_mdx)])
 
         # Recreate build/mappers.h cleanly
         mappers_file = Path("build/mappers.h")
@@ -631,9 +646,28 @@ class ROMParser:
         if snes_rom_sz > 0:
             build_config += "#define ENABLE_EMULATOR_SNES\n"
 
+        # Sega Genesis / Mega Drive (.mdx 16KB LZ4-HC paged XIP bundles)
+        sys_save, save_sz, gen_rom_sz, current_id, _ = self.generate_system(
+            "Core/Src/retro-go/gen_roms.c",
+            "Sega Genesis",
+            "gen_system",
+            "md",
+            ["mdx"],
+            "SAVE_GEN_",
+            romdef["md"],
+            "CHT_GEN_",
+            current_id,
+            array_name="gen_roms",
+        )
+        total_save_size += save_sz
+        total_rom_size += gen_rom_sz
+        larger_save_size = max(larger_save_size, sys_save)
+        if gen_rom_sz > 0 or os.environ.get("FORCE_ENABLE_GEN") == "1":
+            build_config += "#define ENABLE_EMULATOR_GEN\n"
+
         total_size = total_save_size + total_rom_size
         if total_size == 0:
-            print("No roms found! Add .nes, .cps1x, .mvsx, or .snesx ROMs under roms/")
+            print("No roms found! Add .nes, .cps1x, .mvsx, .snesx, or .mdx ROMs under roms/")
             sys.exit(1)
 
         if self.args.verbose:

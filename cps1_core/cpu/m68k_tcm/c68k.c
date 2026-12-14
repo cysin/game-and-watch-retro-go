@@ -35,8 +35,18 @@ void C68k_Init(c68k_struc *CPU)
     CPU->Reset_CallBack     = C68k_ResetCallback;
 
     for (int i = 0; i < C68K_FETCH_BANK; i++) {
+#ifdef C68K_BUS_GENESIS
+        CPU->Fetch[i] = 0u;
+#else
         CPU->Fetch[i] = (uintptr_t)c68k_illegal_word - ((uintptr_t)i << C68K_FETCH_SFT);
+#endif
     }
+#ifdef C68K_BUS_GENESIS
+    CPU->BasePC    = (uintptr_t)c68k_illegal_word;
+    CPU->PC        = (uintptr_t)c68k_illegal_word;
+    CPU->FetchLo   = (uintptr_t)c68k_illegal_word;
+    CPU->FetchSpan = 4u;
+#endif
 }
 
 void C68k_Reset(c68k_struc *CPU)
@@ -72,6 +82,15 @@ void C68k_Set_Fast_MVS_Bus(c68k_struc *CPU, const UINT8 *prom, UINT32 prom_size,
     CPU->fast_vec_rom   = vec_rom;
 }
 
+#ifdef C68K_BUS_GENESIS
+void C68k_Set_Fast_GEN_Bus(c68k_struc *CPU, UINT8 *wram,
+                           void (*fetch_miss)(c68k_struc *cpu, UINT32 pc))
+{
+    CPU->fast_wram      = wram;
+    CPU->Gen_Fetch_Miss = fetch_miss;
+}
+#endif
+
 #ifndef C68K_NO_ITCM
 #define C68K_PLACE_IN_ITCM
 #endif
@@ -97,6 +116,11 @@ C68k_Check_Interrupt:
     if (!CPU->HaltState) {
 C68k_Exec_Next:
         if (CPU->ICount > 0) {
+#ifdef C68K_BUS_GENESIS
+            if (__builtin_expect((uintptr_t)(PC - CPU->FetchLo) >= CPU->FetchSpan, 0)) {
+                PC = c68k_gen_set_pc(CPU, (UINT32)(PC - CPU->BasePC));
+            }
+#endif
             Opcode = READ_IMM_16();
             PC += 2;
             goto *c68k_handlers[c68k_op_index[Opcode]];
@@ -116,7 +140,13 @@ void C68k_Set_IRQ(c68k_struc *CPU, INT32 line, INT32 state)
         CPU->IRQLine = 0;
     } else {
         CPU->IRQLine = line;
+#ifdef C68K_BUS_GENESIS
+        if (line == 7 || line > (INT32)CPU->flag_I) {
+            CPU->HaltState = 0;
+        }
+#else
         CPU->HaltState = 0;
+#endif
     }
 }
 
@@ -151,9 +181,13 @@ void C68k_Set_Reg(c68k_struc *CPU, INT32 regnum, UINT32 val)
 {
     switch (regnum) {
     case C68K_PC: {
+#ifdef C68K_BUS_GENESIS
+        CPU->PC = c68k_gen_set_pc(CPU, val);
+#else
         UINT32 v24 = val & 0x00ffffffu;
         CPU->BasePC = CPU->Fetch[(v24 >> C68K_FETCH_SFT) & C68K_FETCH_MASK];
         CPU->PC = (uintptr_t)v24 + CPU->BasePC;
+#endif
         break;
     }
     case C68K_USP:
