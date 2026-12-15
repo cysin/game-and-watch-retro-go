@@ -455,6 +455,8 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
             i_right[i] = i18n_get_text_width(options[i].value, curr_lang);
             if (options[i].id == 0x0F0F0E0E) {
                 i_right[i] += 34; /* Reserve space for 4 mini theme swatches + gap */
+            } else if (options[i].id == 0x0F0F0E01 || options[i].id == 0x0F0F0E02) {
+                i_right[i] += 76; /* Reserve space for graphical slider bar + gap */
             }
             i_width[i] = i_left[i] + i_right[i] + cen_space; //center space
             had_right = true;
@@ -477,6 +479,11 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
         }
         i_height[i] = row_height;
     };
+
+    if (header && header[0]) {
+        uint16_t hw = (uint16_t)(i18n_get_text_width(header, curr_lang) + 8);
+        if (max_width < hw) max_width = hw;
+    }
 
     if (max_width > (ODROID_SCREEN_WIDTH - 40))
     {
@@ -580,17 +587,18 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
 
     int x = box_x + box_padding;
     int y = box_y + box_padding;
-
-
     uint16_t fg, bg, inner_width = box_width - (box_padding * 2);
+
+    /* Draw unified ChronoDeck chamfered card + soft shadow upfront */
+    int full_h = box_height;
+    njemu_ui_draw_card(box_x - 1, box_y - 1, box_width + 2, full_h + 2, box_color, box_border_color, true);
+
     if (header)
     {
-        odroid_overlay_draw_rect(box_x - 1, box_y - 1, box_width + 2, row_height + 8, 1, box_border_color);
-        odroid_overlay_draw_fill_rect(box_x, box_y, box_width, row_height + 7, curr_colors->main_c);
-        odroid_overlay_draw_fill_rect(box_x, box_y + row_height + 6, box_width, 1, curr_colors->sel_c);
-        i18n_draw_text_line(x, box_y + 5, inner_width - 8, header, curr_colors->sel_c, curr_colors->main_c, 0, curr_lang);
-        odroid_overlay_draw_fill_rect(x + inner_width - 2, box_y + 5, 4, 4, curr_colors->sel_c);
-        odroid_overlay_draw_fill_rect(x + inner_width, box_y + 11, 2, 4, curr_colors->dis_c);
+        odroid_overlay_draw_fill_rect(box_x + 1, box_y, box_width - 2, 1, curr_colors->main_c);
+        odroid_overlay_draw_fill_rect(box_x, box_y + 1, box_width, row_height + 5, curr_colors->main_c);
+        odroid_overlay_draw_fill_rect(box_x, box_y + row_height + 6, box_width, 2, curr_colors->sel_c);
+        i18n_draw_text_line(x + 2, box_y + 4, inner_width - 4, header, curr_colors->sel_fg_c, curr_colors->main_c, 1, curr_lang);
         y += row_height + 8;
     }
 
@@ -640,10 +648,10 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
         {
             if (options[i].id == 0x0F0F0E0E) // Theme selector: 4 swatches + name
             {
-                i18n_draw_text_line(x + line_padding, y + row_margin, max_left, options[i].label, label_fg, bg, 0, curr_lang);
+                i18n_draw_text_line(x + line_padding, y + row_margin, max_left, options[i].label, label_fg, bg, 1, curr_lang);
                 int txt_w = i18n_get_text_width(options[i].value, curr_lang);
                 int txt_x = x + inner_width - line_padding - txt_w;
-                i18n_draw_text_line(txt_x, y + row_margin, txt_w, options[i].value, val_fg, bg, 0, curr_lang);
+                i18n_draw_text_line(txt_x, y + row_margin, txt_w, options[i].value, val_fg, bg, 1, curr_lang);
                 const uint16_t swatches[4] = {
                     curr_colors->bg_c, curr_colors->main_c, curr_colors->sel_c, curr_colors->text_c
                 };
@@ -657,6 +665,24 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
                         odroid_overlay_draw_fill_rect(sw_x + 1 + j * sw_w, sw_y + 1, sw_w, sw_h - 2, swatches[j]);
                     }
                     odroid_overlay_draw_rect(sw_x, sw_y, 4 * sw_w + 2, sw_h, 1, is_sel ? curr_colors->sel_c : box_border_color);
+                }
+            }
+            else if (options[i].id == 0x0F0F0E01 || options[i].id == 0x0F0F0E02) // Brightness / Volume graphical bar
+            {
+                bool is_bri = (options[i].id == 0x0F0F0E01);
+                int bval = is_bri ? odroid_display_get_backlight() : odroid_audio_volume_get();
+                int bmax = is_bri ? (ODROID_BACKLIGHT_LEVEL_COUNT - 1) : ODROID_AUDIO_VOLUME_MAX;
+                i18n_draw_text_line(x + line_padding, y + row_margin, max_left, options[i].label, label_fg, bg, 1, curr_lang);
+                int txt_w = i18n_get_text_width(options[i].value, curr_lang);
+                int txt_x = x + inner_width - line_padding - txt_w;
+                uint16_t vcol = (!is_bri && bval == 0) ? C_ORANGE : val_fg;
+                i18n_draw_text_line(txt_x, y + row_margin, txt_w, options[i].value, vcol, bg, 1, curr_lang);
+                int bar_w = 66;
+                int bar_x = x + inner_width - line_padding - 38 - bar_w;
+                if (bar_x > x + line_padding + i_left[i] + 4) {
+                    njemu_ui_draw_bar(bar_x, y + row_margin + 2, bar_w, 8, bval, bmax,
+                                      (!is_bri && bval == 0) ? C_ORANGE : curr_colors->sel_c,
+                                      curr_colors->bg_c, is_sel ? curr_colors->sel_c : box_border_color);
                 }
             }
             else
@@ -691,11 +717,6 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
         odroid_overlay_draw_fill_rect(x + 16, y + 3, inner_width - 32, 1, curr_colors->border_c);
         y += 5;
     }
-
-    box_y = header ? box_y + row_height + 8 : box_y;
-    box_height = y - box_y + box_padding;
-    odroid_overlay_draw_rect(box_x, box_y, box_width, box_height, box_padding, box_color);
-    odroid_overlay_draw_rect(box_x - 1, box_y - 1, box_width + 2, box_height + 2, 1, box_border_color);
 
     rg_free(i_left);
     rg_free(i_right);
@@ -980,10 +1001,10 @@ void odroid_overlay_alert(const char *text)
 
 static bool volume_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
 {
+    (void)repeat;
     int8_t level = odroid_audio_volume_get();
     int8_t min = ODROID_AUDIO_VOLUME_MIN;
     int8_t max = ODROID_AUDIO_VOLUME_MAX;
-    char volume_value[ODROID_AUDIO_VOLUME_MAX - ODROID_AUDIO_VOLUME_MIN + 2]; // One extra byte for the null byte
 
     if (event == ODROID_DIALOG_PREV && level > min)
         odroid_audio_volume_set(--level);
@@ -991,23 +1012,18 @@ static bool volume_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event
     if (event == ODROID_DIALOG_NEXT && level < max)
         odroid_audio_volume_set(++level);
 
-    // The swapping of colors is done for the selected option only to ensure a visual pleasing bar graph while being inverted
-    char a = event == ODROID_DIALOG_INIT && option->id == repeat ? curr_lang->s_Fill[0] : curr_lang->s_Full[0];
-    char b = event == ODROID_DIALOG_INIT && option->id == repeat ? curr_lang->s_Full[0] : curr_lang->s_Fill[0];
-
-    for (int i = ODROID_AUDIO_VOLUME_MIN; i <= ODROID_AUDIO_VOLUME_MAX; i++)
-        volume_value[i - ODROID_AUDIO_VOLUME_MIN] = (i - ODROID_AUDIO_VOLUME_MIN) <= level ? a : b;
-
-    volume_value[ODROID_AUDIO_VOLUME_MAX + 1] = 0;
-    sprintf(option->value, "%s", (char *)volume_value);
+    if (level == 0)
+        sprintf(option->value, "MUTE");
+    else
+        sprintf(option->value, "%d/%d", level, max);
     return event == ODROID_DIALOG_ENTER;
 }
 
 static bool brightness_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
 {
+    (void)repeat;
     int8_t level = odroid_display_get_backlight();
     int8_t max = ODROID_BACKLIGHT_LEVEL_COUNT - 1;
-    char bright_value[max + 2];
 
     if (event == ODROID_DIALOG_PREV && level > 0)
         odroid_display_set_backlight(--level);
@@ -1015,14 +1031,7 @@ static bool brightness_update_cb(odroid_dialog_choice_t *option, odroid_dialog_e
     if (event == ODROID_DIALOG_NEXT && level < max)
         odroid_display_set_backlight(++level);
 
-    char a = event == ODROID_DIALOG_INIT && option->id == repeat ? curr_lang->s_Fill[0] : curr_lang->s_Full[0];
-    char b = event == ODROID_DIALOG_INIT && option->id == repeat ? curr_lang->s_Full[0] : curr_lang->s_Fill[0];
-
-    for (int i = ODROID_BACKLIGHT_LEVEL0; i <= ODROID_BACKLIGHT_LEVEL9; i++)
-        bright_value[i - ODROID_BACKLIGHT_LEVEL0] = (i - ODROID_BACKLIGHT_LEVEL0) <= level ? a : b;
-
-    bright_value[max + 1] = 0;
-    sprintf(option->value, "%s", (char *)bright_value);
+    sprintf(option->value, "%d/%d", level + 1, ODROID_BACKLIGHT_LEVEL_COUNT);
     return event == ODROID_DIALOG_ENTER;
 }
 
@@ -1062,8 +1071,8 @@ int odroid_overlay_settings_menu(odroid_dialog_choice_t *extra_options, void_cal
     static char turbo_value[25];
 
     odroid_dialog_choice_t options[MAX_OPTIONS_COUNT] = {
-        {0, curr_lang->s_Brightness, bright_value, 1, &brightness_update_cb},
-        {1, curr_lang->s_Volume, volume_value, 1, &volume_update_cb},
+        {0x0F0F0E01, curr_lang->s_Brightness, bright_value, 1, &brightness_update_cb},
+        {0x0F0F0E02, curr_lang->s_Volume, volume_value, 1, &volume_update_cb},
         {2, curr_lang->s_Turbo_Button, turbo_value, 1, &turbo_buttons_update_cb},
 
         ODROID_DIALOG_CHOICE_LAST,

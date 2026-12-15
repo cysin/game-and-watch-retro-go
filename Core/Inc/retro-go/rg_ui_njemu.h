@@ -1,10 +1,12 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "odroid_input.h"
 #include "odroid_overlay.h"
 #include "emu_interface.h"
+#include "rg_emulators.h"
 
 /* Accelerating NJEMU-style UI key-repeat controller */
 typedef struct {
@@ -18,18 +20,68 @@ void njemu_input_init(njemu_input_t *in, bool wait_release);
 /* Returns pressed/repeated GW_BTN_* index, or -1 if none this tick. */
 int  njemu_input_poll(njemu_input_t *in, odroid_gamepad_state_t *js_out);
 
-/* Direct-to-LTDC NJEMU graphics primitives (0 DTCM scratch buffers) */
+/* Procedural 1-bit 16x12 hardware & OS pixel-art icons (IntFlash only) */
+typedef enum {
+    UI_ICON_NES = 0,
+    UI_ICON_CPS1,
+    UI_ICON_MVS,
+    UI_ICON_SNES,
+    UI_ICON_GEN,
+    UI_ICON_FAV,
+    UI_ICON_DECK,
+    UI_ICON_WATCH,
+    UI_ICON_COUNT
+} ui_icon_id_t;
+
+/* Metadata extracted by display-layer ROM title cleaner */
+typedef struct {
+    bool is_invincible;
+    bool is_modified;
+    const char *region; /* "US", "EU", "JP", "W", or NULL */
+} rom_title_meta_t;
+
+/* Quick Deck return action for browser loop */
+typedef enum {
+    DECK_ACTION_CLOSE = 0,
+    DECK_ACTION_LAUNCH_ROM,
+    DECK_ACTION_SYSTEM_MENU,
+    DECK_ACTION_REBOOT_STOCK,
+    DECK_ACTION_SLEEP,
+} deck_action_t;
+
+/* Direct-to-LTDC ChronoDeck / NJEMU graphics primitives (0 DTCM scratch buffers) */
 void njemu_ui_fill_rect(int x, int y, int w, int h, uint16_t color);
 void njemu_ui_draw_border(int x, int y, int w, int h, uint16_t color);
 void njemu_ui_darken_rect(int x, int y, int w, int h);
+void njemu_ui_draw_card(int x, int y, int w, int h, uint16_t bg, uint16_t border, bool shadow);
+void njemu_ui_draw_chamfer_pill(int x, int y, int w, int h, uint16_t bg, uint16_t border, uint16_t fg, const char *text);
 void njemu_ui_draw_bar(int x, int y, int w, int h, int val, int max_val,
                        uint16_t fill_c, uint16_t track_c, uint16_t border_c);
 void njemu_ui_draw_scrollbar(int x, int y, int h, int total, int visible, int top);
 void njemu_ui_draw_text_r(int x_right, int y, const char *text, uint16_t fg, uint16_t bg, bool transparent);
 void njemu_ui_draw_pill(int x, int y, int w, int h, uint16_t bg, uint16_t border, uint16_t fg, const char *text);
+void njemu_ui_draw_icon16x12(int x, int y, ui_icon_id_t icon, uint16_t color);
+void njemu_ui_draw_7seg_digit(int x, int y, int w, int h, int digit, uint16_t on_c, uint16_t off_c);
 
-/* Contextual NJEMU Help Overlay (TIME button in Browser or Pause Menu) */
+/* Platform identity helpers (signature accents, icons, full display labels) */
+uint16_t     njemu_emu_accent_color(emu_id_t emu_id);
+ui_icon_id_t njemu_emu_icon_id(emu_id_t emu_id);
+const char  *njemu_emu_full_name(emu_id_t emu_id);
+const char  *njemu_emu_short_tag(emu_id_t emu_id);
+
+/* Display-layer ROM title cleaner (does not mutate ROM filenames or IDs) */
+void njemu_clean_rom_title(const char *raw, char *out, size_t out_sz, rom_title_meta_t *meta);
+
+/* Visual Zelda Game & Watch Controller Keymap Overlay (TIME button in-game / Hub) */
+void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id);
 void njemu_show_help_overlay(bool in_game, emu_id_t emu_id, void_callback_t repaint);
 
-/* NJEMU Flat Multi-Tab In-Game Pause Menu */
+/* CHRONO Watch Mode (64 MHz Low-Power Precision Clock Standby) */
+void njemu_draw_watch_mode_frame(void);
+void njemu_show_watch_mode(void);
+
+/* CHRONO Two-Column In-Game Action Deck & Pause Menu */
+void njemu_draw_action_deck_frame(emu_id_t emu_id, int col, int row, bool has_save,
+                                  uint16_t emu_mhz, uint8_t emu_vos, int fps_i,
+                                  uint8_t emu_wfi, const char *toast);
 int  njemu_pause_menu(void_callback_t repaint);

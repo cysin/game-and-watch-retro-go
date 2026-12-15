@@ -19,6 +19,7 @@
 #include "main_snes.h"
 #include "main_gen.h"
 #include "rg_rtc.h"
+#include "rg_ui_njemu.h"
 
 #define MAX_EMULATORS 5
 static retro_emulator_t emulators[MAX_EMULATORS];
@@ -251,6 +252,47 @@ retro_emulator_file_t *emulator_find_by_id(uint16_t rom_id)
     return NULL;
 }
 
+int emulator_get_recent_files(retro_emulator_file_t **out, int max_count)
+{
+    if (!out || max_count <= 0) return 0;
+    uint16_t best_seq[8];
+    if (max_count > 8) max_count = 8;
+    int count = 0;
+
+    for (int i = 0; i < emulators_count; i++) {
+        for (int j = 0; j < emulators[i].roms.count; j++) {
+            const retro_emulator_file_t *f = &emulators[i].roms.files[j];
+            rom_config_t *rc = odroid_settings_rom_get(f->id);
+            uint16_t seq = rc ? rc->recent_seq : 0u;
+            if (seq == 0u) continue;
+
+            int pos = count;
+            while (pos > 0 && seq > best_seq[pos - 1]) {
+                if (pos < max_count) {
+                    out[pos]      = out[pos - 1];
+                    best_seq[pos] = best_seq[pos - 1];
+                }
+                pos--;
+            }
+            if (pos < max_count) {
+                out[pos]      = (retro_emulator_file_t *)f;
+                best_seq[pos] = seq;
+                if (count < max_count) count++;
+            }
+        }
+    }
+
+    /* Fallback: if last_played_rom_id is valid but recent_seq was 0, include it */
+    if (count == 0) {
+        retro_emulator_file_t *last = emulator_find_by_id(odroid_settings_last_played_rom_id_get());
+        if (last) {
+            out[0] = last;
+            count = 1;
+        }
+    }
+    return count;
+}
+
 void emulator_refresh_favorites(void)
 {
     if (!favorites_tab) return;
@@ -371,7 +413,7 @@ void emulator_init(retro_emulator_t *emu)
     }
 }
 
-void emulator_show_file_info(retro_emulator_file_t *file)
+void emulator_show_file_info_ex(retro_emulator_file_t *file, void (*repaint)(void))
 {
     char filename_value[64];
     char sys_value[24];
@@ -398,7 +440,12 @@ void emulator_show_file_info(retro_emulator_file_t *file)
         ODROID_DIALOG_CHOICE_LAST
     };
 
-    odroid_overlay_dialog("Game Info", choices, -1, &gui_redraw_callback);
+    odroid_overlay_dialog("Cartridge Info", choices, -1, repaint ? repaint : &gui_redraw_callback);
+}
+
+void emulator_show_file_info(retro_emulator_file_t *file)
+{
+    emulator_show_file_info_ex(file, &gui_redraw_callback);
 }
 
 #if CHEAT_CODES == 1
@@ -414,16 +461,18 @@ static bool cheat_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_
     return false;
 }
 
-static void show_cheat_dialog(void)
+void emulator_show_cheats_dialog(retro_emulator_file_t *file, void (*repaint)(void))
 {
+    if (!file || file->cheat_count <= 0) return;
+    CHOSEN_FILE = file;
     static const odroid_dialog_choice_t last = ODROID_DIALOG_CHOICE_LAST;
-    int count = CHOSEN_FILE->cheat_count;
+    int count = file->cheat_count;
     if (count > MAX_CHEAT_CODES) count = MAX_CHEAT_CODES;
 
     odroid_dialog_choice_t *choices = rg_alloc((size_t)(count + 1) * sizeof(odroid_dialog_choice_t), MEM_ANY);
     char svalues[MAX_CHEAT_CODES][8];
     for (int i = 0; i < count; i++) {
-        const char *label = CHOSEN_FILE->cheat_descs[i] ? CHOSEN_FILE->cheat_descs[i] : CHOSEN_FILE->cheat_codes[i];
+        const char *label = file->cheat_descs[i] ? file->cheat_descs[i] : file->cheat_codes[i];
         choices[i].id        = i;
         choices[i].label     = label;
         choices[i].value     = svalues[i];
@@ -431,9 +480,21 @@ static void show_cheat_dialog(void)
         choices[i].update_cb = cheat_update_cb;
     }
     choices[count] = last;
-    odroid_overlay_dialog("Cheats", choices, 0, &gui_redraw_callback);
+    odroid_overlay_dialog("Cheats", choices, 0, repaint ? repaint : &gui_redraw_callback);
     rg_free(choices);
     odroid_settings_commit();
+    CHOSEN_FILE = NULL;
+}
+
+static void show_cheat_dialog(void)
+{
+    emulator_show_cheats_dialog(CHOSEN_FILE, &gui_redraw_callback);
+}
+#else
+void emulator_show_cheats_dialog(retro_emulator_file_t *file, void (*repaint)(void))
+{
+    (void)file;
+    (void)repaint;
 }
 #endif
 
@@ -459,7 +520,9 @@ bool emulator_show_file_menu(retro_emulator_file_t *file)
         ODROID_DIALOG_CHOICE_LAST
     };
 
-    int sel = odroid_overlay_dialog(file->name, choices, 0, &gui_redraw_callback);
+    char clean_title[48];
+    njemu_clean_rom_title(file->name, clean_title, sizeof(clean_title), NULL);
+    int sel = odroid_overlay_dialog(clean_title, choices, 0, &gui_redraw_callback);
     if (sel == 0 || sel == 1) {
         gui_save_current_tab();
         emulator_start(file, sel == 0, false, 0);
@@ -508,7 +571,9 @@ bool emulator_show_file_options(retro_emulator_file_t *file)
     choices[idx++] = (odroid_dialog_choice_t){ 5, "Game Info", "", 1, NULL };
     choices[idx++] = (odroid_dialog_choice_t)ODROID_DIALOG_CHOICE_LAST;
 
-    int sel = odroid_overlay_dialog(file->name, choices, 0, &gui_redraw_callback);
+    char clean_title[48];
+    njemu_clean_rom_title(file->name, clean_title, sizeof(clean_title), NULL);
+    int sel = odroid_overlay_dialog(clean_title, choices, 0, &gui_redraw_callback);
     if (sel == 0 || sel == 1) {
         gui_save_current_tab();
         emulator_start(file, sel == 0, false, 0);

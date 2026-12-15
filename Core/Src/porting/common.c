@@ -152,7 +152,7 @@ bool common_emu_frame_loop(void){
 }
 
 static bool ingame_overlay_loop() {
-    if(get_elapsed_time_since(common_emu_state.last_overlay_time) > 1000) {
+    if(get_elapsed_time_since(common_emu_state.last_overlay_time) > 850) {
         if (common_emu_state.overlay != INGAME_OVERLAY_NONE) {
             set_ingame_overlay(INGAME_OVERLAY_NONE);
             return true;
@@ -729,145 +729,59 @@ void cpumon_reset(void){
     cpumon_stats.sleep_ms = 0;
 }
 
-#define OVERLAY_COLOR_565 0xFFFF
+/* ============================================================================
+ * ChronoDeck Bottom-Center Floating Capsule Toast (Zero HUD Collision)
+ * ========================================================================== */
 
-static const uint8_t ROUND[] = {  // This is the top/left of a 8-pixel radius circle
-    0b00000001,
-    0b00000111,
-    0b00001111,
-    0b00011111,
-    0b00111111,
-    0b01111111,
-    0b01111111,
-    0b11111111,
-};
+static void draw_ingame_toast_capsule(const char *label, const char *val,
+                                      int bar_val, int bar_max, uint16_t accent_c)
+{
+    uint16_t bg_c      = curr_colors->bg_c;
+    uint16_t surface_c = curr_colors->surface_c;
+    uint16_t text_c    = curr_colors->sel_fg_c;
 
-// These must be multiples of 8
-#define IMG_H 24
-#define IMG_W 24
+    int lw = (label && label[0]) ? i18n_get_text_width(label, curr_lang) : 0;
+    int vw = (val && val[0]) ? i18n_get_text_width(val, curr_lang) : 0;
+    const int bar_w = 72;
 
+    int w = 14 + lw;
+    if (bar_val >= 0 && bar_max > 0) w += 8 + bar_w;
+    if (vw > 0) w += 8 + vw;
+    w += 8;
+    if (w < 104) w = 104;
+    if (w > 280) w = 280;
 
-__attribute__((optimize("unroll-loops")))
-static void draw_img(pixel_t *fb, const uint8_t *img, uint16_t x, uint16_t y){
-    uint16_t idx = 0;
-    for(uint8_t i=0; i < IMG_H; i++) {
-        for(uint8_t j=0; j < IMG_W; j++) {
-            if(img[idx / 8] & (1 << (7 - idx % 8))){
-                fb[x + j +  GW_LCD_WIDTH * (y + i)] = OVERLAY_COLOR_565;
-            }
-            idx++;
-        }
+    int x = (GW_LCD_WIDTH - w) / 2;
+    const int y = 216;
+    const int h = 18;
+
+    njemu_ui_draw_card(x, y, w, h, surface_c, accent_c, true);
+    njemu_ui_fill_rect(x + 1, y + 1, 3, h - 2, accent_c);
+
+    int cx = x + 10;
+    if (lw > 0) {
+        i18n_draw_text_line((uint16_t)cx, (uint16_t)(y + 3), (uint16_t)(lw + 2),
+                            label, text_c, surface_c, 1, curr_lang);
+        cx += lw + 8;
     }
-}
-
-#define DARKEN_MASK_565 0x7BEF  // Mask off the MSb of each color
-#define DARKEN_ADD_565 0x2104  // value of 4-red, 8-green, 4-blue to add back in a little gray, especially on black backgrounds
-static inline void darken_pixel(pixel_t *p){
-    // Quickly divide all colors by 2
-    *p = ((*p >> 1) & DARKEN_MASK_565) + DARKEN_ADD_565;
-}
-
-__attribute__((optimize("unroll-loops")))
-static void draw_rectangle(pixel_t *fb, uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2){
-    for(uint16_t i=y1; i < y2; i++){
-        for(uint16_t j=x1; j < x2; j++){
-            fb[j + GW_LCD_WIDTH * i] = OVERLAY_COLOR_565;
-        }
+    if (bar_val >= 0 && bar_max > 0) {
+        njemu_ui_draw_bar(cx, y + 5, bar_w, 8, bar_val, bar_max, accent_c, bg_c, curr_colors->border_c);
+        cx += bar_w + 8;
     }
-}
-
-static void draw_darken_rectangle(pixel_t *fb, uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2){
-    for(uint16_t i=y1; i < y2; i++){
-        for(uint16_t j=x1; j < x2; j++){
-            darken_pixel(&fb[j + GW_LCD_WIDTH * i]);
-        }
+    if (vw > 0) {
+        njemu_ui_draw_text_r(x + w - 8, y + 3, val, accent_c, surface_c, true);
     }
-}
-
-static void draw_darken_rounded_rectangle(pixel_t *fb, uint16_t x1, uint16_t y1, uint16_t x2, uint16_t y2){
-    // *1 is inclusive, *2 is exclusive
-    uint16_t h = y2 - y1;
-    uint16_t w = x2 - x1;
-    if (w < 16 || h < 16) {
-        // Draw not rounded rectangle
-        draw_darken_rectangle(fb, x1, y1, x2, y2);
-        return;
-    }
-
-    // Draw upper left round
-    for(uint8_t i=0; i < 8; i++) for(uint8_t j=0; j < 8; j++)
-        if(ROUND[i] & (1 << (7 - j))) darken_pixel(&fb[x1 + j + GW_LCD_WIDTH * (y1 + i)]);
-
-    // Draw upper right round
-    for(uint8_t i=0; i < 8; i++) for(uint8_t j=0; j < 8; j++)
-        if(ROUND[i] & (1 << (7 - j))) darken_pixel(&fb[x2 - j - 1 + GW_LCD_WIDTH * (y1 + i)]);
-
-    // Draw lower left round
-    for(uint8_t i=0; i < 8; i++) for(uint8_t j=0; j < 8; j++)
-        if(ROUND[i] & (1 << (7 - j))) darken_pixel(&fb[x1 + j + GW_LCD_WIDTH * (y2 - i - 1)]);
-
-    // Draw lower right round
-    for(uint8_t i=0; i < 8; i++) for(uint8_t j=0; j < 8; j++)
-        if(ROUND[i] & (1 <<  (7 - j))) darken_pixel(&fb[x2 - j - 1 + GW_LCD_WIDTH * (y2 - i - 1)]);
-
-    // Draw upper rectangle
-    for(uint16_t i=x1+8; i < x2 - 8; i++) for(uint8_t j=0; j < 8; j++)
-        darken_pixel(&fb[ i + GW_LCD_WIDTH * (y1 + j)]);
-
-    // Draw central rectangle
-    for(uint16_t i=x1; i < x2; i++) for(uint16_t j=y1+8; j < y2-8; j++)
-        darken_pixel(&fb[i+GW_LCD_WIDTH * j]);
-
-    // Draw lower rectangle
-    for(uint16_t i=x1+8; i < x2 - 8; i++) for(uint8_t j=0; j < 8; j++)
-        darken_pixel(&fb[ i + GW_LCD_WIDTH * (y2 - j - 1)]);
-}
-
-#define INGAME_OVERLAY_X 265
-#define INGAME_OVERLAY_Y 10
-#define INGAME_OVERLAY_BARS_H 128
-#define INGAME_OVERLAY_W 39
-#define INGAME_OVERLAY_BORDER 4
-#define INGAME_OVERLAY_BOX_GAP 2
-
-#define INGAME_OVERLAY_BARS_W INGAME_OVERLAY_W
-#define INGAME_OVERLAY_IMG_H  (IMG_H + 2 * INGAME_OVERLAY_BORDER)  // For when only an image is showing
-
-#define INGAME_OVERLAY_BOX_W (INGAME_OVERLAY_BARS_W - (2 * INGAME_OVERLAY_BORDER) - 6)
-#define INGAME_OVERLAY_BOX_X (INGAME_OVERLAY_X + ((INGAME_OVERLAY_BARS_W - INGAME_OVERLAY_BOX_W) / 2))
-#define INGAME_OVERLAY_BOX_Y (INGAME_OVERLAY_Y + INGAME_OVERLAY_BORDER + 3)
-
-// For when only an image is shown
-#define INGAME_OVERLAY_IMG_X (INGAME_OVERLAY_X + ((INGAME_OVERLAY_BARS_W - IMG_W) / 2))
-#define INGAME_OVERLAY_IMG_Y (INGAME_OVERLAY_Y + INGAME_OVERLAY_BORDER)
-
-// Places the image at the bottom for bars-related overlay (volume, brightness)
-#define INGAME_OVERLAY_BARS_IMG_X INGAME_OVERLAY_IMG_X
-#define INGAME_OVERLAY_BARS_IMG_Y (INGAME_OVERLAY_Y + INGAME_OVERLAY_BARS_H - IMG_H - INGAME_OVERLAY_BORDER)
-
-#define DARKEN_IMG_ONLY() draw_darken_rounded_rectangle(fb, \
-                    INGAME_OVERLAY_X, \
-                    INGAME_OVERLAY_Y, \
-                    INGAME_OVERLAY_X + INGAME_OVERLAY_BARS_W, \
-                    INGAME_OVERLAY_Y + INGAME_OVERLAY_IMG_H)
-
-
-static uint8_t box_height(uint8_t n) {
-    return ((INGAME_OVERLAY_BARS_IMG_Y - INGAME_OVERLAY_BOX_Y) / n) - INGAME_OVERLAY_BOX_GAP;
 }
 
 void common_ingame_overlay(void) {
     rg_app_desc_t *app = odroid_system_get_app();
-    pixel_t *fb = lcd_get_active_buffer();
     int8_t level;
-    uint8_t bh;
     uint8_t turbo_key;
-    uint16_t by = INGAME_OVERLAY_BOX_Y;
+    char vbuf[16];
 
+    /* Top-right Battery HUD stays permanently visible & flicker-free (toasts live at bottom-center) */
     if (odroid_settings_battery_hud_get()) {
-        if (common_emu_state.overlay == INGAME_OVERLAY_NONE) {
-            odroid_overlay_draw_battery_hud();
-        }
+        odroid_overlay_draw_battery_hud();
     } else {
         uint16_t percentage = odroid_input_read_battery().percentage;
         if (percentage <= 15) {
@@ -876,11 +790,11 @@ void common_ingame_overlay(void) {
         }
     }
 
-    if (pause_hint_active) {
-        njemu_ui_fill_rect(6, 218, 308, 18, curr_colors->surface_c);
-        njemu_ui_draw_border(6, 218, 308, 18, curr_colors->sel_c);
-        i18n_draw_text_line(12, 221, 296,
-                            "A:Save  B:Load  U/D:Lit  L/R:Vol  T:Spd",
+    if (pause_hint_active && common_emu_state.overlay == INGAME_OVERLAY_NONE) {
+        njemu_ui_draw_card(6, 216, 308, 18, curr_colors->surface_c, curr_colors->sel_c, true);
+        njemu_ui_fill_rect(7, 217, 3, 16, curr_colors->sel_c);
+        i18n_draw_text_line(14, 219, 294,
+                            "A:Save   B:Load   U/D:Bri   L/R:Vol   T:Spd",
                             curr_colors->sel_fg_c, curr_colors->surface_c, 1, curr_lang);
     }
 
@@ -890,120 +804,50 @@ void common_ingame_overlay(void) {
             break;
         case INGAME_OVERLAY_VOLUME:
             level = odroid_audio_volume_get();
-            bh = box_height(ODROID_AUDIO_VOLUME_MAX);
-
-            draw_darken_rounded_rectangle(fb,
-                    INGAME_OVERLAY_X,
-                    INGAME_OVERLAY_Y,
-                    INGAME_OVERLAY_X + INGAME_OVERLAY_BARS_W,
-                    INGAME_OVERLAY_Y + INGAME_OVERLAY_BARS_H);
-            draw_img(fb, IMG_SPEAKER, INGAME_OVERLAY_BARS_IMG_X, INGAME_OVERLAY_BARS_IMG_Y);
-
-            for(int8_t i=ODROID_AUDIO_VOLUME_MAX; i > 0; i--){
-                if(i <= level)
-                    draw_rectangle(fb,
-                            INGAME_OVERLAY_BOX_X,
-                            by,
-                            INGAME_OVERLAY_BOX_X + INGAME_OVERLAY_BOX_W,
-                            by + bh);
-                else
-                    draw_darken_rectangle(fb,
-                            INGAME_OVERLAY_BOX_X,
-                            by,
-                            INGAME_OVERLAY_BOX_X + INGAME_OVERLAY_BOX_W,
-                            by + bh);
-
-                by += bh + INGAME_OVERLAY_BOX_GAP;
+            if (level == 0) {
+                draw_ingame_toast_capsule("VOL", "MUTE", 0, ODROID_AUDIO_VOLUME_MAX, C_ORANGE);
+            } else {
+                snprintf(vbuf, sizeof(vbuf), "%d/%d", level, ODROID_AUDIO_VOLUME_MAX);
+                draw_ingame_toast_capsule("VOL", vbuf, level, ODROID_AUDIO_VOLUME_MAX, curr_colors->sel_c);
             }
             break;
         case INGAME_OVERLAY_BRIGHTNESS:
             level = odroid_display_get_backlight();
-            bh = box_height(ODROID_BACKLIGHT_LEVEL_COUNT - 1);
-
-            draw_darken_rounded_rectangle(fb,
-                    INGAME_OVERLAY_X,
-                    INGAME_OVERLAY_Y,
-                    INGAME_OVERLAY_X + INGAME_OVERLAY_BARS_W,
-                    INGAME_OVERLAY_Y + INGAME_OVERLAY_BARS_H);
-            draw_img(fb, IMG_SUN, INGAME_OVERLAY_BARS_IMG_X, INGAME_OVERLAY_BARS_IMG_Y);
-
-            for(int8_t i=ODROID_BACKLIGHT_LEVEL_COUNT-1; i > 0; i--){
-                if(i <= level)
-                    draw_rectangle(fb,
-                            INGAME_OVERLAY_BOX_X,
-                            by,
-                            INGAME_OVERLAY_BOX_X + INGAME_OVERLAY_BOX_W,
-                            by + bh);
-                else
-                    draw_darken_rectangle(fb,
-                            INGAME_OVERLAY_BOX_X,
-                            by,
-                            INGAME_OVERLAY_BOX_X + INGAME_OVERLAY_BOX_W,
-                            by + bh);
-
-                by += bh + INGAME_OVERLAY_BOX_GAP;
-            }
+            snprintf(vbuf, sizeof(vbuf), "%d/%d", level + 1, ODROID_BACKLIGHT_LEVEL_COUNT);
+            draw_ingame_toast_capsule("BRI", vbuf, level, ODROID_BACKLIGHT_LEVEL_COUNT - 1, curr_colors->sel_c);
             break;
         case INGAME_OVERLAY_LOAD:
-            DARKEN_IMG_ONLY();
-            draw_img(fb, IMG_FOLDER, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
+            draw_ingame_toast_capsule("State Loaded", NULL, -1, 0, curr_colors->sel_c);
             break;
         case INGAME_OVERLAY_SAVE:
-            DARKEN_IMG_ONLY();
-            draw_img(fb, IMG_DISKETTE, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
+            draw_ingame_toast_capsule("State Saved", NULL, -1, 0, curr_colors->badge_s_c);
             break;
         case INGAME_OVERLAY_SC:
-            DARKEN_IMG_ONLY();
-            draw_img(fb, IMG_SC, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
+            draw_ingame_toast_capsule("Screenshot Saved", NULL, -1, 0, curr_colors->sel_c);
             break;
         case INGAME_OVERLAY_BUTTON_A:
-            DARKEN_IMG_ONLY();
             turbo_key = odroid_settings_turbo_buttons_get();
-            if (turbo_key & 1)
-                draw_img(fb, IMG_BUTTON_A_P, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
-            else
-                draw_img(fb, IMG_BUTTON_A, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
+            draw_ingame_toast_capsule("Turbo A", (turbo_key & 1) ? "ON" : "OFF", -1, 0,
+                                      (turbo_key & 1) ? curr_colors->badge_s_c : curr_colors->dis_c);
             break;
         case INGAME_OVERLAY_BUTTON_B:
-            DARKEN_IMG_ONLY();
             turbo_key = odroid_settings_turbo_buttons_get();
-            if (turbo_key & 2)
-                draw_img(fb, IMG_BUTTON_B_P, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
-            else
-                draw_img(fb, IMG_BUTTON_B, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
+            draw_ingame_toast_capsule("Turbo B", (turbo_key & 2) ? "ON" : "OFF", -1, 0,
+                                      (turbo_key & 2) ? curr_colors->badge_s_c : curr_colors->dis_c);
             break;
         case INGAME_OVERLAY_NO_STATE:
-            njemu_ui_fill_rect(240, 22, 74, 18, curr_colors->surface_c);
-            njemu_ui_draw_border(240, 22, 74, 18, C_ORANGE);
-            i18n_draw_text_line(248, 25, 60, "No State", C_ORANGE, curr_colors->surface_c, 1, curr_lang);
+            draw_ingame_toast_capsule("No Saved State", NULL, -1, 0, C_ORANGE);
             break;
-        case INGAME_OVERLAY_SPEEDUP:
-            DARKEN_IMG_ONLY();
-            switch(app->speedupEnabled){
-                case SPEEDUP_0_5x:
-                    draw_img(fb, IMG_0_5X, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
-                    break;
-                case SPEEDUP_0_75x:
-                    draw_img(fb, IMG_0_75X, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
-                    break;
-                case SPEEDUP_1x:
-                    draw_img(fb, IMG_1X, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
-                    break;
-                case SPEEDUP_1_25x:
-                    draw_img(fb, IMG_1_25X, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
-                    break;
-                case SPEEDUP_1_5x:
-                    draw_img(fb, IMG_1_5X, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
-                    break;
-                case SPEEDUP_2x:
-                    draw_img(fb, IMG_2X, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
-                    break;
-                case SPEEDUP_3x:
-                    draw_img(fb, IMG_3X, INGAME_OVERLAY_IMG_X, INGAME_OVERLAY_IMG_Y);
-                    break;
-            }
+        case INGAME_OVERLAY_SPEEDUP: {
+            static const char * const spd_lbl[] = {
+                "0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x", "3.0x"
+            };
+            int si = (int)app->speedupEnabled - 1;
+            if (si < 0 || si > 6) si = 2;
+            draw_ingame_toast_capsule("Speed", spd_lbl[si], -1, 0,
+                                      (app->speedupEnabled == SPEEDUP_1x) ? curr_colors->dis_c : curr_colors->sel_c);
             break;
-
+        }
     }
 }
 

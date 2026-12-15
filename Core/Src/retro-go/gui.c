@@ -19,13 +19,13 @@
 #define GNW_TARGET_ZELDA 0
 #endif
 
-/* NJEMU 3-Zone 320x240 Browser Geometry */
-#define BROWSER_HDR_H      24
-#define BROWSER_FTR_H      20
+/* ChronoDeck 3-Zone 320x240 Browser Geometry */
+#define BROWSER_HDR_H      32
+#define BROWSER_FTR_H      22
 #define BROWSER_LIST_Y     (BROWSER_HDR_H)
-#define BROWSER_LIST_H     (ODROID_SCREEN_HEIGHT - BROWSER_HDR_H - BROWSER_FTR_H) /* 196 px */
-#define BROWSER_ROW_H      17
-#define BROWSER_ROWS_VIS   11 /* 11 * 17 = 187 px inside 196 px middle zone */
+#define BROWSER_LIST_H     (ODROID_SCREEN_HEIGHT - BROWSER_HDR_H - BROWSER_FTR_H) /* 186 px */
+#define BROWSER_ROW_H      18
+#define BROWSER_ROWS_VIS   10 /* 10 * 18 = 180 px inside 186 px middle zone */
 
 /* Standard RGB888 -> RGB565 conversion (no legacy channel swap hacks) */
 #define _2C_(C) ((uint16_t)((((C) >> 8) & 0xF800u) | (((C) >> 5) & 0x07E0u) | (((C) >> 3) & 0x001Fu)))
@@ -313,153 +313,261 @@ void gui_scroll_list(tab_t *tab, scroll_mode_t mode)
     }
 }
 
-/* Measure & right-align colored XIP hardware/state badges: "* [S] [C] [V] [Q]" */
+static emu_id_t tab_to_emu_id(const tab_t *tab)
+{
+    if (!tab) return EMU_ID_UNKNOWN;
+    if (strcmp(tab->name, "NES") == 0)     return EMU_ID_NES;
+    if (strcmp(tab->name, "CPS1") == 0)    return EMU_ID_CPS1;
+    if (strcmp(tab->name, "MVS") == 0)     return EMU_ID_MVS;
+    if (strcmp(tab->name, "SNES") == 0)    return EMU_ID_SNES;
+    if (strcmp(tab->name, "GENESIS") == 0) return EMU_ID_GEN;
+    return EMU_ID_UNKNOWN;
+}
+
+static void fmt_short_save_time(uint32_t packed, char *out, size_t len)
+{
+    if (packed == 0u) {
+        snprintf(out, len, "Saved");
+        return;
+    }
+    unsigned mon = (packed >> 22) & 0x0Fu;
+    unsigned day = (packed >> 17) & 0x1Fu;
+    unsigned hr  = (packed >> 12) & 0x1Fu;
+    unsigned min = (packed >> 6)  & 0x3Fu;
+    snprintf(out, len, "%02u-%02u %02u:%02u", mon, day, hr, min);
+}
+
+/* Measure & right-align crisp colored micro-badges */
 typedef struct {
     const char *text;
-    uint16_t    color;
+    uint16_t    fg;
+    uint16_t    border;
+    bool        pill;
 } badge_tok_t;
 
-static int collect_rom_badges(const retro_emulator_file_t *file, badge_tok_t out[5])
+static int collect_rom_badges(const retro_emulator_file_t *file, bool is_fav_tab,
+                              const rom_title_meta_t *meta, badge_tok_t out[6])
 {
     int n = 0;
     if (!file) return 0;
 
-    if (odroid_settings_rom_is_favorite(file->id)) {
-        out[n++] = (badge_tok_t){ "*", curr_colors->sel_c };
+    if (is_fav_tab) {
+        emu_id_t eid = emu_id_for_file(file);
+        uint16_t sc = njemu_emu_accent_color(eid);
+        out[n++] = (badge_tok_t){ njemu_emu_short_tag(eid), sc, sc, true };
+    } else if (odroid_settings_rom_is_favorite(file->id)) {
+        out[n++] = (badge_tok_t){ "*", curr_colors->sel_c, 0, false };
     }
+
     if (emu_file_has_save(file)) {
-        out[n++] = (badge_tok_t){ "[S]", curr_colors->badge_s_c };
+        out[n++] = (badge_tok_t){ "S", curr_colors->badge_s_c, curr_colors->badge_s_c, true };
     }
+
 #if CHEAT_CODES == 1
     if (file->cheat_count > 0) {
-        out[n++] = (badge_tok_t){ "[C]", curr_colors->badge_c_c };
+        out[n++] = (badge_tok_t){ "C", curr_colors->badge_c_c, curr_colors->badge_c_c, true };
     }
 #endif
+
+    if (meta && meta->is_invincible) {
+        out[n++] = (badge_tok_t){ "INV", curr_colors->dis_c, curr_colors->border_c, true };
+    }
+
     /* Direct XIP CPS1 header flag inspection (<1 us, 0 RAM cost) */
     if (file->address && file->size >= sizeof(cps1_xip_header_t)) {
         const cps1_xip_header_t *hdr = (const cps1_xip_header_t *)file->address;
         if (hdr->magic == CPS1X_MAGIC) {
             if (hdr->flags & CPS1X_FLAG_VERTICAL) {
-                out[n++] = (badge_tok_t){ "[V]", curr_colors->dis_c };
+                out[n++] = (badge_tok_t){ "V", curr_colors->dis_c, curr_colors->border_c, true };
             }
             if (hdr->flags & CPS1X_FLAG_QSOUND) {
-                out[n++] = (badge_tok_t){ "[Q]", curr_colors->dis_c };
+                out[n++] = (badge_tok_t){ "Q", curr_colors->dis_c, curr_colors->border_c, true };
             }
         }
     }
     return n;
 }
 
-static int draw_rom_badges(int x_right, int y, const badge_tok_t *toks, int count, uint16_t rbg)
+static int draw_rom_badges(int x_right, int ry, const badge_tok_t *toks, int count, uint16_t rbg)
 {
     int cur_x = x_right;
     for (int i = count - 1; i >= 0; i--) {
         int tw = i18n_get_text_width(toks[i].text, curr_lang);
-        cur_x -= tw;
-        if (cur_x < 0) cur_x = 0;
-        i18n_draw_text_line((uint16_t)cur_x, (uint16_t)y, (uint16_t)(tw + 2),
-                            toks[i].text, toks[i].color, rbg, 1, curr_lang);
-        if (i > 0) cur_x -= 4;
+        if (toks[i].pill) {
+            int pw = tw + 6;
+            if (pw < 13) pw = 13;
+            cur_x -= pw;
+            if (cur_x >= 0 && cur_x + pw <= ODROID_SCREEN_WIDTH) {
+                njemu_ui_draw_chamfer_pill(cur_x, ry + 1, pw, 14, curr_colors->bg_c,
+                                           toks[i].border, toks[i].fg, toks[i].text);
+            }
+        } else {
+            cur_x -= tw;
+            if (cur_x >= 0 && cur_x + tw <= ODROID_SCREEN_WIDTH) {
+                i18n_draw_text_line((uint16_t)cur_x, (uint16_t)(ry + 2), (uint16_t)(tw + 2),
+                                    toks[i].text, toks[i].fg, rbg, 1, curr_lang);
+            }
+        }
+        if (i > 0) cur_x -= 3;
     }
     return x_right - cur_x;
 }
 
-/* Zone 1: Top 24px Header — interactive system pills [NES n] [CPS1 n] [* n] + Clock + Battery */
+/* Zone 1: Focused Platform Header (32px) — Icon Badge + Full System Name + 6-Dot Progress + Clock/Battery */
 void gui_draw_status(tab_t *tab)
 {
-    (void)tab;
-    uint16_t main_c    = curr_colors->main_c;
-    uint16_t bg_c      = curr_colors->bg_c;
-    uint16_t sel_c     = curr_colors->sel_c;
-    uint16_t surface_c = curr_colors->surface_c;
-    uint16_t border_c  = curr_colors->border_c;
-    uint16_t text_c    = curr_colors->text_c;
+    if (!tab) tab = gui_get_current_tab();
+    uint16_t main_c   = curr_colors->main_c;
+    uint16_t bg_c     = curr_colors->bg_c;
+    uint16_t sel_fg_c = curr_colors->sel_fg_c;
+    uint16_t dis_c    = curr_colors->dis_c;
+    uint16_t border_c = curr_colors->border_c;
 
-    njemu_ui_fill_rect(0, 0, ODROID_SCREEN_WIDTH, BROWSER_HDR_H, main_c);
-    njemu_ui_fill_rect(0, BROWSER_HDR_H - 1, ODROID_SCREEN_WIDTH, 1, sel_c);
+    emu_id_t eid   = tab_to_emu_id(tab);
+    uint16_t sys_c = njemu_emu_accent_color(eid);
 
-    int tx = 4;
-    bool compact = (gui.tabcount >= 6);
-    int pill_pad = compact ? 4 : ((gui.tabcount >= 5) ? 4 : ((gui.tabcount >= 4) ? 6 : 8));
-    int pill_gap = (gui.tabcount >= 5) ? 1 : ((gui.tabcount >= 4) ? 2 : 3);
+    njemu_ui_fill_rect(0, 0, ODROID_SCREEN_WIDTH, BROWSER_HDR_H - 2, main_c);
+    njemu_ui_fill_rect(0, BROWSER_HDR_H - 2, ODROID_SCREEN_WIDTH, 2, sys_c);
+
+    /* Hardware pixel-art icon badge on left */
+    njemu_ui_draw_card(6, 5, 24, 20, bg_c, sys_c, false);
+    njemu_ui_draw_icon16x12(10, 9, njemu_emu_icon_id(eid), sys_c);
+
+    /* Full untruncated platform name (row 1) */
+    const char *full_name = njemu_emu_full_name(eid);
+    i18n_draw_text_line(36, 3, 180, full_name, sel_fg_c, main_c, 1, curr_lang);
+
+    /* Minimal tab progress indicator (< • === • • • >) + game count (row 2) */
+    int dx = 36;
+    i18n_draw_text_line((uint16_t)dx, 16, 10, "<", dis_c, main_c, 1, curr_lang);
+    dx += 9;
     for (int i = 0; i < gui.tabcount; i++) {
-        tab_t *t = gui.tabs[i];
-        if (!t) continue;
         bool active = (i == gui.selected);
+        int dw = active ? 10 : 4;
+        njemu_ui_fill_rect(dx, 20, dw, 4, active ? sys_c : border_c);
+        dx += dw + 3;
+    }
+    i18n_draw_text_line((uint16_t)dx, 16, 10, ">", dis_c, main_c, 1, curr_lang);
+    dx += 12;
 
-        int count = t->initialized ? (t->is_empty ? 0 : t->listbox.length) : 0;
-        if (!t->initialized && t->arg) {
-            count = ((retro_emulator_t *)t->arg)->roms.count;
-        }
-        char pill[24];
-        if (compact && !active) {
-            if (strlen(t->name) > 4) {
-                snprintf(pill, sizeof(pill), "%.3s...", t->name);
-            } else {
-                snprintf(pill, sizeof(pill), "%s", t->name);
-            }
-        } else {
-            snprintf(pill, sizeof(pill), "%.8s %u", t->name, (unsigned)(count & 0xFFFF));
-        }
-        int pw = i18n_get_text_width(pill, curr_lang) + pill_pad;
-        int min_w = compact ? 14 : 18;
-        if (pw < min_w) pw = min_w;
-        if (tx + pw > 228) break;
-
-        uint16_t pbg = active ? sel_c  : surface_c;
-        uint16_t pfg = active ? bg_c   : text_c;
-        uint16_t pbd = active ? sel_c  : border_c;
-        njemu_ui_draw_pill(tx, 3, pw, 18, pbg, pbd, pfg, pill);
-        tx += pw + pill_gap;
+    int count = (tab && tab->initialized) ? (tab->is_empty ? 0 : tab->listbox.length) : 0;
+    if (tab && !tab->initialized && tab->arg) {
+        count = ((retro_emulator_t *)tab->arg)->roms.count;
+    }
+    char cnt_str[20];
+    snprintf(cnt_str, sizeof(cnt_str), "%d %s", count, (count == 1) ? "game" : "games");
+    if (dx + 50 < 220) {
+        i18n_draw_text_line((uint16_t)dx, 16, (uint16_t)(218 - dx), cnt_str, dis_c, main_c, 1, curr_lang);
     }
 
-    odroid_overlay_draw_clock_battery(ODROID_SCREEN_WIDTH - 5, 3);
+    /* Right-aligned Clock + Battery vertically centered in header */
+    odroid_overlay_draw_clock_battery(ODROID_SCREEN_WIDTH - 5, 6);
 }
 
-/* Zone 3: Bottom 20px Footer Hint Bar + cursor counter */
+/* Zone 3: Dynamic Contextual Info Footer (22px) — Selected ROM metadata + cursor counter */
 void gui_draw_header(tab_t *tab)
 {
     uint16_t main_c   = curr_colors->main_c;
     uint16_t sel_c    = curr_colors->sel_c;
     uint16_t text_c   = curr_colors->text_c;
+    uint16_t dis_c    = curr_colors->dis_c;
     uint16_t border_c = curr_colors->border_c;
     int fy = ODROID_SCREEN_HEIGHT - BROWSER_FTR_H;
 
     njemu_ui_fill_rect(0, fy, ODROID_SCREEN_WIDTH, BROWSER_FTR_H, main_c);
     njemu_ui_fill_rect(0, fy, ODROID_SCREEN_WIDTH, 1, border_c);
 
-    i18n_draw_text_line(6, fy + 4, 254, "A:Play  B:Opt  SEL/STA:Pg  G:Sys  T:Help",
-                        text_c, main_c, 1, curr_lang);
+    char info[64];
+    uint16_t info_c = text_c;
+    listbox_item_t *item = (tab && !tab->is_empty) ? gui_get_selected_item(tab) : NULL;
+    const retro_emulator_file_t *file = item ? (const retro_emulator_file_t *)item->arg : NULL;
 
+    if (file) {
+        bool has_save = emu_file_has_save(file);
+        int cht_tot = 0, cht_act = 0;
+#if CHEAT_CODES == 1
+        cht_tot = (file->cheat_count < MAX_CHEAT_CODES) ? file->cheat_count : MAX_CHEAT_CODES;
+        for (int i = 0; i < cht_tot; i++) {
+            if (odroid_settings_ActiveGameGenieCodes_is_enabled(file->id, i)) cht_act++;
+        }
+#endif
+        rom_title_meta_t meta;
+        char dummy[8];
+        njemu_clean_rom_title(file->name, dummy, sizeof(dummy), &meta);
+
+        if (has_save) {
+            char ts[20];
+            fmt_short_save_time(odroid_settings_rom_save_time_get(file->id), ts, sizeof(ts));
+            if (cht_tot > 0) {
+                snprintf(info, sizeof(info), "Save %s  |  Cht %d/%d  |  P:Deck", ts, cht_act, cht_tot);
+            } else {
+                snprintf(info, sizeof(info), "Save %s  |  A:Resume  |  P:Deck", ts);
+            }
+        } else if (cht_tot > 0) {
+            if (cht_act > 0) {
+                snprintf(info, sizeof(info), "Cheats %d/%d ON  |  B:Opt  |  P:Deck", cht_act, cht_tot);
+            } else {
+                snprintf(info, sizeof(info), "Cheats: %d  |  A:Play  B:Opt  P:Deck", cht_tot);
+            }
+        } else if (meta.is_invincible) {
+            snprintf(info, sizeof(info), "Invincible Mod  |  A:Play  B:Opt  P:Deck");
+        } else {
+            snprintf(info, sizeof(info), "A:Play   B:Opt   P:Deck   T:Keys");
+            info_c = dis_c;
+        }
+    } else {
+        snprintf(info, sizeof(info), "L/R:System   P:Quick Deck   T:Keys");
+        info_c = dis_c;
+    }
+
+    int counter_w = 0;
     if (tab && !tab->is_empty && tab->listbox.length > 0) {
         char pos[24];
         snprintf(pos, sizeof(pos), "%d/%d", tab->listbox.cursor + 1, tab->listbox.length);
-        njemu_ui_draw_text_r(ODROID_SCREEN_WIDTH - 6, fy + 4, pos, sel_c, main_c, true);
+        counter_w = i18n_get_text_width(pos, curr_lang) + 12;
+        njemu_ui_draw_text_r(ODROID_SCREEN_WIDTH - 6, fy + 5, pos, sel_c, main_c, true);
     }
+
+    i18n_draw_text_line(6, fy + 5, (uint16_t)(ODROID_SCREEN_WIDTH - 12 - counter_w),
+                        info, info_c, main_c, 1, curr_lang);
 }
 
-/* Zone 2: Middle 196px NJEMU 11-Row ROM List + Proportional Scrollbar */
-void gui_draw_list(tab_t *tab)
+/* Zone 2: Middle 186px ChronoDeck Card-Focus 10-Row ROM List + Proportional Scrollbar */
+void gui_draw_list_offset(tab_t *tab, int x_off)
 {
-    uint16_t bg_c     = curr_colors->bg_c;
-    uint16_t alt_bg   = curr_colors->alt_c;
-    uint16_t sel_c    = curr_colors->sel_c;
-    uint16_t sel_bg_c = curr_colors->sel_bg_c;
-    uint16_t sel_fg_c = curr_colors->sel_fg_c;
-    uint16_t text_c   = curr_colors->text_c;
-    uint16_t dis_c    = curr_colors->dis_c;
+    uint16_t bg_c      = curr_colors->bg_c;
+    uint16_t alt_bg    = curr_colors->alt_c;
+    uint16_t surface_c = curr_colors->surface_c;
+    uint16_t sel_c     = curr_colors->sel_c;
+    uint16_t sel_bg_c  = curr_colors->sel_bg_c;
+    uint16_t sel_fg_c  = curr_colors->sel_fg_c;
+    uint16_t text_c    = curr_colors->text_c;
+    uint16_t dis_c     = curr_colors->dis_c;
+    uint16_t border_c  = curr_colors->border_c;
+
+    emu_id_t tab_eid  = tab_to_emu_id(tab);
+    uint16_t sys_c    = njemu_emu_accent_color(tab_eid);
+    bool is_fav_tab   = (tab && strcmp(tab->name, "*") == 0);
 
     njemu_ui_fill_rect(0, BROWSER_LIST_Y, ODROID_SCREEN_WIDTH, BROWSER_LIST_H, bg_c);
 
     if (!tab || tab->is_empty || tab->listbox.length <= 0) {
-        const char *msg = (tab && strcmp(tab->name, "*") == 0)
-            ? "No favorites yet. Press B on any game to add (*)."
-            : "No ROMs found in this system.";
-        int tw = i18n_get_text_width(msg, curr_lang);
-        int tx = (ODROID_SCREEN_WIDTH - tw) / 2;
-        if (tx < 8) tx = 8;
-        i18n_draw_text_line((uint16_t)tx, BROWSER_LIST_Y + 86,
-                            (uint16_t)(ODROID_SCREEN_WIDTH - 16), msg, dis_c, bg_c, 1, curr_lang);
+        int cx = 28 + x_off, cy = BROWSER_LIST_Y + 52, cw = 264, ch = 78;
+        if (cx >= -cw && cx < ODROID_SCREEN_WIDTH) {
+            njemu_ui_draw_card(cx, cy, cw, ch, surface_c, border_c, true);
+            njemu_ui_draw_icon16x12(cx + (cw - 16) / 2, cy + 12,
+                                    is_fav_tab ? UI_ICON_FAV : njemu_emu_icon_id(tab_eid), sys_c);
+            const char *h1 = is_fav_tab ? "No Favorites Yet" : "No Games Found";
+            const char *h2 = is_fav_tab ? "Press B on any game to star (*)" : "Add ROMs to this system";
+            int w1 = i18n_get_text_width(h1, curr_lang);
+            int w2 = i18n_get_text_width(h2, curr_lang);
+            int x1 = cx + (cw - w1) / 2; if (x1 < 4) x1 = 4;
+            int x2 = cx + (cw - w2) / 2; if (x2 < 4) x2 = 4;
+            if (x1 < ODROID_SCREEN_WIDTH - 16)
+                i18n_draw_text_line((uint16_t)x1, (uint16_t)(cy + 34), (uint16_t)(cw - 16), h1, sel_fg_c, surface_c, 1, curr_lang);
+            if (x2 < ODROID_SCREEN_WIDTH - 16)
+                i18n_draw_text_line((uint16_t)x2, (uint16_t)(cy + 52), (uint16_t)(cw - 16), h2, dis_c, surface_c, 1, curr_lang);
+        }
         return;
     }
 
@@ -477,48 +585,67 @@ void gui_draw_list(tab_t *tab)
     }
 
     int show_n = (total - top < BROWSER_ROWS_VIS) ? (total - top) : BROWSER_ROWS_VIS;
-    int row_w  = (total > BROWSER_ROWS_VIS) ? (ODROID_SCREEN_WIDTH - 10) : (ODROID_SCREEN_WIDTH - 4);
+    int card_w = (total > BROWSER_ROWS_VIS) ? (ODROID_SCREEN_WIDTH - 14) : (ODROID_SCREEN_WIDTH - 8);
 
     for (int r = 0; r < show_n; r++) {
         int idx = top + r;
-        int ry  = BROWSER_LIST_Y + 4 + r * BROWSER_ROW_H;
+        int ry  = BROWSER_LIST_Y + 3 + r * BROWSER_ROW_H;
+        int rx  = 4 + x_off;
         bool is_sel = (idx == cur);
         uint16_t rbg = is_sel ? sel_bg_c : ((r & 1) ? alt_bg : bg_c);
         uint16_t rfg = is_sel ? sel_fg_c : text_c;
 
-        njemu_ui_fill_rect(2, ry, row_w, BROWSER_ROW_H - 1, rbg);
         if (is_sel) {
-            njemu_ui_fill_rect(2, ry, 3, BROWSER_ROW_H - 1, sel_c);
-            i18n_draw_text_line(8, ry + 2, 10, ">", sel_c, rbg, 1, curr_lang);
+            njemu_ui_draw_card(rx, ry, card_w, BROWSER_ROW_H - 2, sel_bg_c, sel_c, false);
+            njemu_ui_fill_rect(rx + 1, ry + 1, 3, BROWSER_ROW_H - 4, sys_c);
+        } else if (r & 1) {
+            njemu_ui_fill_rect(rx, ry, card_w, BROWSER_ROW_H - 2, alt_bg);
         }
 
         const retro_emulator_file_t *file = (const retro_emulator_file_t *)list->items[idx].arg;
-        badge_tok_t toks[5];
-        int n_toks = collect_rom_badges(file, toks);
+        char clean[64];
+        rom_title_meta_t meta;
+        njemu_clean_rom_title(list->items[idx].text, clean, sizeof(clean), &meta);
+
+        badge_tok_t toks[6];
+        int n_toks = collect_rom_badges(file, is_fav_tab, &meta, toks);
         int bw = 0;
-        if (n_toks > 0) {
-            bw = draw_rom_badges(row_w - 2, ry + 2, toks, n_toks, rbg) + 8;
+        if (n_toks > 0 && x_off == 0) {
+            bw = draw_rom_badges(rx + card_w - 5, ry, toks, n_toks, rbg) + 6;
         }
 
-        int name_x = 18;
-        int name_w = row_w - name_x - bw - 2;
-        if (name_w < 32) name_w = 32;
-        i18n_draw_text_line((uint16_t)name_x, (uint16_t)(ry + 2), (uint16_t)name_w,
-                            list->items[idx].text, rfg, rbg, 1, curr_lang);
+        int name_x = rx + 10;
+        int name_w = card_w - 14 - bw;
+        if (name_x < 0) {
+            name_w += name_x;
+            name_x = 0;
+        }
+        if (name_x < ODROID_SCREEN_WIDTH - 8 && name_w > 12) {
+            if (name_x + name_w > ODROID_SCREEN_WIDTH - 2) {
+                name_w = ODROID_SCREEN_WIDTH - 2 - name_x;
+            }
+            i18n_draw_text_line((uint16_t)name_x, (uint16_t)(ry + 2), (uint16_t)name_w,
+                                clean, rfg, rbg, 1, curr_lang);
+        }
     }
 
-    if (total > BROWSER_ROWS_VIS) {
-        njemu_ui_draw_scrollbar(ODROID_SCREEN_WIDTH - 6, BROWSER_LIST_Y + 4,
-                                BROWSER_ROWS_VIS * BROWSER_ROW_H - 1,
+    if (total > BROWSER_ROWS_VIS && x_off == 0) {
+        njemu_ui_draw_scrollbar(ODROID_SCREEN_WIDTH - 6, BROWSER_LIST_Y + 3,
+                                BROWSER_ROWS_VIS * BROWSER_ROW_H - 2,
                                 total, BROWSER_ROWS_VIS, top);
     }
+}
+
+void gui_draw_list(tab_t *tab)
+{
+    gui_draw_list_offset(tab, 0);
 }
 
 void gui_redraw_callback(void)
 {
     tab_t *tab = gui_get_current_tab();
     gui_draw_status(tab);
-    gui_draw_list(tab);
+    gui_draw_list_offset(tab, 0);
     gui_draw_header(tab);
 }
 
@@ -529,9 +656,35 @@ void gui_redraw(void)
     lcd_swap();
 }
 
+/* Snappy 4-frame (~66ms) interruptible horizontal slide on system switch */
+void gui_animate_tab_switch(int dir)
+{
+    static const int offsets[3] = { 56, 26, 9 };
+    tab_t *tab = gui_get_current_tab();
+    if (!tab) return;
+
+    odroid_gamepad_state_t prev_js;
+    odroid_input_read_gamepad(&prev_js);
+
+    for (int f = 0; f < 3; f++) {
+        odroid_gamepad_state_t cur_js;
+        odroid_input_read_gamepad(&cur_js);
+        /* Abort immediately if user taps any other key so input stays 0-latency */
+        if ((cur_js.bitmask & ~prev_js.bitmask) != 0) {
+            break;
+        }
+        wdog_refresh();
+        lcd_sleep_while_swap_pending();
+        gui_draw_status(tab);
+        gui_draw_list_offset(tab, dir * offsets[f]);
+        gui_draw_header(tab);
+        lcd_swap();
+    }
+}
+
 void gui_draw_notice(const char *text, uint16_t color)
 {
-    njemu_ui_draw_pill(90, 108, 140, 24, curr_colors->bg_c, color, color, text);
+    njemu_ui_draw_chamfer_pill(90, 108, 140, 24, curr_colors->surface_c, color, color, text);
 }
 
 void gui_draw_cover(retro_emulator_file_t *file)

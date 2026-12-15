@@ -64,7 +64,10 @@ void emulator_start(retro_emulator_file_t *file, bool load_state, bool start_pau
 bool emulator_show_file_menu(retro_emulator_file_t *file);
 bool emulator_show_file_options(retro_emulator_file_t *file);
 void emulator_show_file_info(retro_emulator_file_t *file);
+void emulator_show_file_info_ex(retro_emulator_file_t *file, void (*repaint)(void));
+void emulator_show_cheats_dialog(retro_emulator_file_t *file, void (*repaint)(void));
 void emulator_refresh_favorites(void);
 retro_emulator_file_t *emulator_find_by_id(uint16_t rom_id);
+int emulator_get_recent_files(retro_emulator_file_t **out, int max_count);
 retro_emulator_t *file_to_emu(retro_emulator_file_t *file);
 bool emulator_is_file_valid(retro_emulator_file_t *file);

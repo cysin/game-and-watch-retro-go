@@ -1,119 +1,185 @@
-# Coding Agent Handoff — Game & Watch Zelda (`zelda-fc-cps1`)
+# Project Handoff — CHRONO OS (64 MB Dual-Boot Game & Watch Zelda)
 
-> **Branch**: `zelda-fc-cps1` (NJEMU UX, 8-theme semantic palette, unified NES naming, `fast_core/cheat.c` rewrite, `CONFIGFLASH v11`)  
-> **Target Device**: Nintendo Game & Watch: The Legend of Zelda (`STM32H7B0VBT6`, ARM Cortex-M7, stock max 280 MHz)  
-> **Scope**: Dual-emulator custom firmware retaining **only NES (`fceumm-go` + local `fast_core/` acceleration, zero-malloc cheat engine & FCEUX surgical backports) + custom zero-wait CPS1**, preserving Stock Zelda dual-boot in Bank 1 + external Flash `0x00000000..0x003FFFFF` (4.00 MB).  
-> **Current Status**: **Verified running on real Zelda hardware** (flashed Bank 2 `185,804 B` + ExtFlash `12,141,000 B` @ +4 MB); clean 0-warning 16 MB dual-boot ARM build, `make check-binary`, and full host test suite (`make test`: CPS1 + 5 NES `fast_core` bit-exact parity ROMs + NES cheat engine GG6/GG8/RAM/PAR & 50x toggle stress + `cps1_packer`) ALL PASSING.
+> **Last Updated**: 2026-12-15  
+> **Primary Repository**: `/home/star/work/game_watch/game-and-watch-retro-go` (also mirrored at workspace root `/home/star/work/game_watch/handoff.md`)  
+> **Git Branch**: `zelda-fc-cps1` | **Status**: CHRONO OS overhaul committed & pushed (built, checked & host-tested; pending next hardware flash)  
+> **Hardware**: Nintendo Game & Watch: The Legend of Zelda (`STM32H7B0VBT6` Cortex-M7 @ 280 MHz, **upgraded 64 MB Macronix `MX25U51245GZ4I00` OSPI Flash**)  
+> **Active Emulators (5 Systems, 33 Games)**: **NES** · **Capcom CPS-1** · **SNK Neo Geo MVS** · **Super NES** · **Sega Genesis**  
+> **OS Shell**: **CHRONO OS** — 100% original handheld OS (custom horology hourglass logo, Home Launcher, Split Physical Cartridge Library, Dual-Pane Control Hub, Two-Column In-Game Action Deck, Watch Mode, Visual Zelda G&W Keymap, Bottom-Center Capsule Toasts).
 
 ---
 
-## 1. Hardware & Dual-Boot Invariants (READ FIRST!)
+## 1. Current State & Immediate Next Steps (READ FIRST!)
 
-| Parameter | Verified Real Hardware Value | Critical Rules / Notes |
+### Committed State (Built, Tested, Visually Verified — Ready to Flash)
+The tip of `zelda-fc-cps1` inside `/home/star/work/game_watch/game-and-watch-retro-go` contains the complete **CHRONO OS** overhaul on top of `a95e985`:
+- **Status**:
+  - ✅ Committed & pushed on `origin/zelda-fc-cps1` (clean working tree, `fceumm-go` submodule 100% clean).
+  - ✅ Compiles cleanly with **0 warnings** for 64 MB Dual-Boot Bank 2.
+  - ✅ `make check-binary` passes: `[ OK ] SP=0x20020000 Reset=0x0811c5a5 intflash=149096/262144 extflash=60929832/62914560`.
+  - ✅ **0 bytes ExtFlash growth** (`60,929,832 B` identical to `a95e985`, `96,472 B` free); Bank 2 IntFlash has `113,048 B` (110 KB) free; DTCM has `39,216 B` free.
+  - ✅ All **7 host regression test suites** (`make test`) pass 100%.
+  - ✅ All **12 CHRONO OS screens** rendered 1:1 to 320×240 PNGs on host and pixel-verified (`chrono_all_12.png`).
+  - ⏳ **NOT YET FLASHED** to the physical Zelda Game & Watch (the device still runs the intermediate pre-CHRONO-OS UI build flashed earlier; flash only when user explicitly requests!).
+
+### Immediate Next Actions When Resuming
+1. If the user asks to **flash now**: run the safe incremental dual-boot flash command in Section 7 (flashes Bank 2 IntFlash + the ~3 changed ExtFlash emulator overlay blocks + verifies `0it` ExtFlash diff + boots `0x08100000`).
+2. After real-hardware testing of **CHRONO OS**, iterate on any visual/UX tweaks the user requests (use the 2-second host PNG preview harness in Section 7 before reflashing!).
+3. Note user direction: User explicitly decided **NOT to pursue GBA** (`不考虑GBA`) after technical feasibility evaluation; keep focus on the 5 existing 60 FPS consoles + CHRONO OS polish.
+
+---
+
+## 2. Hardware & Dual-Boot Safety Invariants (CRITICAL!)
+
+| Parameter | Verified Real Hardware Value | Strict Rules / Never Violate |
 | :--- | :--- | :--- |
-| **MCU** | `STM32H7B0VBT6` (Cortex-M7, Thumb-2 only) | Strict datasheet VOS limits (`0% CPU OC`): **P0 64M (HSI VOS3, PLL1 OFF)** / **P1 88M (VOS3)** / **P2 160M (VOS2)** / **P3 224M (VOS1)** / **P4 280M (VOS0)**. |
-| **Internal Flash** | Dual 256 KB banks (`BIG_BANK=1`) | **Bank 1 (`0x08000000..0x0803FFFF`) = Stock Zelda dual-boot patch — NEVER ERASE OR OVERWRITE!** Retro-Go lives exclusively in **Bank 2 (`0x08100000..0x0813FFFF`)**. |
-| **External OSPI Flash** | **16.0 MB** Macronix `MX25U12832F/MX25U12835F` (`JEDEC 0x3825C2`, 104–133 MHz) | **Offset `0x00000000..0x003FFFFF` (4.00 MB) = Stock Zelda — NEVER TOUCH!** Retro-Go starts at `EXTFLASH_OFFSET=4194304` (`0x90400000`). Usable space = **12.00 MB** (16 MB chip) or **60.00 MB** (future 64 MB upgrade). |
-| **OSPI Bus Clock & Standby** | Dynamic by tier (`64` / `80` / `89.6` / `93.33 MHz`) + **Auto-Standby (`TimeOutPeriod = 512`)** | +45.8% XIP peak throughput vs stock 64 MHz with 0% CPU OC; Macronix `nCS` auto-releases HIGH during `__WFI()` and menus without breaking CPS1 bursts. Fallback `EXTFLASH_SAFE_64MHZ=1` exists in `Core/Src/main.c`. |
-| **Display & MPU** | 320×240 RGB565 LTDC (double buffered in 300 KB `RAM_UC` @ `0x24000000`) | MPU regions 3–6 configured as **Normal Non-Cacheable (`MPU_TEX_LEVEL1`, `C=0`, `B=0`)** for posted AXI burst writes with 0 D-cache pollution; `lcd_swap()` issues `__DSB()` before LTDC reload. |
-| **Audio HW** | Single mono speaker via SAI1 DMA (`AHBRAM`) + MAX98357A (`PE3`) | **Fully powered down when muted or in menus**: `PE3` LOW, SAI1 DMA stopped, `SAI1`/`DMA1` gated, `PLL2` OFF, audio `*LPENR` cleared, LTDC `PLL3FRACN` centered. |
-| **Debug Probe** | ST-Link V2 (`0483:3748`), SWD 3-wire (`SWCLK`, `SWDIO`, `GND`) | Host udev rule `/etc/udev/rules.d/49-stlinkv2.rules` allows non-root `gnwmanager` / `openocd`. |
-| **Dual-Boot Hotkey** | Hold `LEFT` + press `POWER` | Switches between Stock Zelda (Bank 1) and Retro-Go (Bank 2). |
+| **MCU** | `STM32H7B0VBT6` (ARM Cortex-M7, Thumb-2 only, no 32-bit ARM) | Strict VOS limits (0% CPU OC): **P0 64M (HSI, VOS3, PLL1 OFF)** / **P1 88M (VOS3)** / **P2 160M (VOS2)** / **P3 224M (VOS1)** / **P4 280M (VOS0)**. |
+| **Internal Flash** | Dual 256 KB banks (`BIG_BANK=1`) | **Bank 1 (`0x08000000..0x0803FFFF`) = Stock Zelda OS — NEVER ERASE OR OVERWRITE!** CHRONO OS lives exclusively in **Bank 2 (`0x08100000..0x0813FFFF`)**. |
+| **External OSPI Flash** | **64.0 MB** Macronix `MX25U51245GZ4I00` (`JEDEC C2 25 3A`, 4 KB sector) | **Offset `0x00000000..0x003FFFFF` (4.00 MB) = Stock Zelda OS — NEVER TOUCH!** Firmware starts at `EXTFLASH_OFFSET=4194304` (`0x90400000`). Usable ROM/overlay space = `61,026,304 B` (`58.199 MB`), plus `SAVEFLASH` (`1,884,160 B`) and `CONFIGFLASH` (`4,096 B`). |
+| **OSPI Bus & Standby** | Dynamic tier clock + **Auto-Standby (`TimeOutPeriod = 512`)** | Do NOT break Macronix `nCS` auto-release during `__WFI()`. Fallback `EXTFLASH_SAFE_64MHZ=1` exists in `Core/Src/main.c`. |
+| **Display & MPU** | 320×240 RGB565 LTDC (double buffered in 300 KB `RAM_UC` @ `0x24000000`) | Normal Non-Cacheable MPU regions; `lcd_swap()` issues `__DSB()`. |
+| **Audio HW** | Mono speaker via SAI1 DMA (`AHBRAM`) + MAX98357A (`PE3`) | Powered down cleanly when muted or in menus (`HAL_SAI_DMAStop()`, never `DeInit`; `PE3` LOW, `PLL2` OFF). Zero-decode mute implemented in CPS1/MVS/SNES/Genesis. |
+| **Battery Driver** | Stock Zelda PC4 ADC (`bq24072.c`) | Uses Stock Zelda calibration/filtering; `uptime_get()` derives from `HAL_GetTick() / 1000U`. |
+| **Debug Probe** | ST-Link V2 (`0483:3748`), 3-wire SWD | Non-root udev rule installed. **NEVER** run `gnwmanager disable-debug`. |
+| **Dual-Boot Hotkey** | Hold `LEFT` + press `POWER` (or `Control Hub -> System -> Reboot Zelda Stock OS`) | Cleanly switches between Bank 1 Stock Zelda and Bank 2 CHRONO OS. |
 
 ---
 
-## 2. Repository Architecture & Modular File Map
+## 3. Latest Milestone: Complete CHRONO OS UI/UX Overhaul
 
-All legacy OpenOCD scripts (`flashapp`, `sha256`), Coverflow/JPEG/DMA2D, 16 unused HAL `.c` files, 10 unused i18n languages, 16 unused fonts (~15.4 MB), and ~249 inactive NES mapper compilations were pruned. Only `fceumm-go` remains as a **100% clean, unmodified git submodule** — all NES hot-path overrides, zero-malloc cheat engine, and surgical FCEUX bugfixes live locally in `Core/Src/porting/nes_fceu/fast_core/`.
+All CHRONO OS code & procedural art lives in **Bank 2 IntFlash** (`0 bytes` added to ExtFlash, `+96 bytes` static DTCM). Legacy Retro-Go logos (`logo_rgo`, `logo_gnw`), flat list-first home flow, and nested modal system dialogs have been completely replaced.
 
-| Path | Responsibility |
-| :--- | :--- |
-| `STM32H7B0VBTx_FLASH.ld` | Linker script: 64 KB ITCM (`.overlay_cps1_itcm` in Bank 2, `.overlay_nes_fceu_itcm` in ExtFlash), 128 KB DTCM (`._dtcm_emu` shared with `._dtcm_emu_nes`), 300 KB `RAM_UC`, 724 KB `RAM_EMU`, Bank 2 `FLASH`, `EXTFLASH` (now also hosts `rom_manager.o (.rodata*)` and `.extflash_logo` so Bank 2 scales O(1) with ROM count even on 64 MB builds!). |
-| `Makefile` & `Makefile.common` | Clean 2-emulator build (`parse_roms.py` auto-generates `build/nes_boards.mk` so only active mappers compile — ~5.5 s clean ARM build!). Includes `make check-binary` (ELF/vector/size/submodule guard) and `make test` (CPS1 + NES parity/cheat tests + packer). Full `-include $(BUILD_DIR)/*/*.d` header dependency tracking. |
-| `Core/Src/gw_power.c`, `Core/Inc/gw_power.h` | Modular 5-tier Multi-VOS DVFS (`P0 64M`..`P4 280M`), CSleep `*LPENR` clock gating, `GW_EnterDeepSleep()`, and dual-boot `gw_reboot_to_bank()`. |
-| `Core/Src/gw_flash_stream.c`, `Core/Inc/gw_flash_stream.h` | Shared 256-byte OSPI page-buffered flash stream writer/reader used by CPS1 savestates. |
-| `Core/Inc/gw_input.h` | Zelda-native logical button macros (`GW_BTN_SELECT`, `GW_BTN_START`, `GW_BTN_GAME`, `GW_BTN_TIME`, `GW_BTN_PAUSE`) eliminating legacy Mario-era `X`/`Y`/`VOLUME` indirection. |
-| `Core/Inc/emu_interface.h`, `Core/Src/retro-go/rg_emulators.c` | Typed `emu_driver_t` vtable (replaces all `strcmp(emu->system_name, ...)`), `<1 µs` XIP savestate magic validation (`"FCS"` / `"CPSS"`), Favorites `*` tab management, 1-tap instant launch (unsaved ROMs) & `B` Game Options card. |
-| `Core/Src/retro-go/rg_ui_njemu.c`, `Core/Inc/retro-go/rg_ui_njemu.h` | Direct-to-LTDC NJEMU graphics primitives (0 DTCM scratch buffers), accelerating key-repeat (`180 ms -> 110 ms -> 45 ms`, no `HAL_Delay(50)`), contextual `TIME` Help Overlay, and **NJEMU Flat Multi-Tab In-Game Pause Menu** (`GAME | STATE | INPUT | CFG | DIP | CHT`). |
-| `Core/Src/retro-go/gui.c`, `Core/Src/retro-go/rg_main.c` | **NJEMU 3-Zone `320×240` ROM Browser** with **8 curated 12-role semantic UI themes** (default **`Zelda Gold`** + `NJEMU Blue`, `Carbon Dark`, `NES Classic`, `Nord Frost`, `Amber Retro`, `Sakura Dark`, `Forest Olive`), 24 px header (`[NES n] [CPS1 n] [* n]` pills + clock + battery), 196 px 11-row list with 3 px accent strip + multi-color XIP badges (`*` `[S]` `[C]` `[V]` `[Q]`) + scrollbar, 20 px footer hint bar, `PAUSE/SET` 1-tap quick-resume, and `<150 ms` warm return. |
-| `Core/Src/porting/odroid_settings.c`, `Core/Inc/odroid/odroid_settings.h` | **CONFIGFLASH v11** (4 KB @ `0x90FFF000`, smooth v10→v11 global migration): packed 20 B/ROM `rom_config_t` (up to 192 ROMs) persisting per-game cheats (32-bit), RTC save timestamp, Favorites `*`, recent play order, per-game `Button Layout` (`ROM_FLAG_SWAP_AB`; CPS1 defaults to `B:Btn1 A:Btn2`, NES to `B/A`), CPS1 DIP A/B/C, Video/Palette/Scaling/Overscan/OC, Turbo A/B + Speed + `GAME/TIME` mode, Audio mode, Power override, Perf HUD, plus global in-game **`Battery HUD`** (Time + Battery Icon + %, default ON, 18 px aligned with `Perf HUD` & Pause Menu)! |
-| `Core/Src/retro-go/rg_rtc.c` | Pure-integer Gregorian/Sakamoto/Hinnant calendar math (no `mktime`/`localtime_r`), plus 32-bit packed RTC timestamps (`rg_rtc_pack_now()` / `rg_rtc_format_packed()`) for savestates. |
-| `Core/Src/porting/common.c` | VBlank Auto-DVFS governor (respecting per-game power override), `cpumon` WFI%, LTDC vs SAI pacing, Auto-Dim/Auto-Sleep, phase-safe Turbo Fire, immediate `PAUSE/SET` gameplay input isolation + `220 ms` hold floating macro-hint pill + safe quick-load guard on `PAUSE+B`. |
-| `Core/Src/porting/nes_fceu/fast_core/` | Bit-exact NES hot-path overrides (`x6502.c`, `ppu.c`, `pputile.h`, `fceu.c`, `fceu-sound.c`), zero-`malloc` zero-`MemRead`-pollution `cheat.c` (page-mask Game Genie + multi-compare + periodic RAM/WRAM), lean `ines.c` (no `pow()` / no 34.6 KB `ines-correct.h` / no `md5.o`), and surgical FCEUX backports (`fceu-cart.c`, `vrc2and4.c`, `mmc1.c`, `mmc3.c`, `mmc5.c`). |
-| `Core/Src/porting/nes_fceu/main_nes_fceu.c` | Lean NES frontend: 8 curated RGB888 palettes (`1.5 KB` vs `5.6 KB`), direct 32-bit ITCM blitters, `FCEUI_DisableFourScore(1)`, fixed live cheat sync (`GG6`/`GG8`/raw RAM/PAR), per-game config sync, `nes_fe_*` frontend hooks. |
-| `Core/Src/porting/cps1/main_cps1.c`, `cps1_core/` | Custom zero-wait CPS1 emulator + frontend: XIP `.cps1x`, `cps1_set_dip`/`cps1_get_dip`, QSound `Test / Service Menu` (`CPS1_BTN_SERV` pulse for 93C46 EEPROM), per-game config sync, `gw_flash_stream` SaveState v3. |
-| `linux/Makefile.nes-fastcore`, `linux/test_nes_fastcore.c` | Headless host bit-exact parity + cheat suite comparing stock `fceumm-go` vs `fast_core/` across 5 real ROMs (UNROM, NROM w/ dirty DiskDude header, MMC3, VRC4, MMC1) plus GG6/GG8 multi-compare, RAM/PAR, and 50× live-toggle cheat tests. |
+### Key CHRONO OS Files
 
----
+| Status | File | Summary of Changes |
+| :---: | :--- | :--- |
+| **NEW** | `Core/Inc/retro-go/chrono_os.h` | Public API for CHRONO OS brand primitives, procedural cartridges, Home Launcher, Split Library, Dual-Pane Control Hub, main loop, and portable `chrono_hw_info_t` platform hooks. |
+| **NEW** | `Core/Src/retro-go/chrono_os.c` | Complete CHRONO OS implementation (~1,150 lines):<br>• **Brand & Ceremonies**: `16×14` mini watch emblem, procedural `48×48` octagonal bezel + twin-triangle hourglass emblem, bespoke `14×16` chamfered geometric `CHRONO [OS]` wordmark, interruptible boot ceremony (`chrono_boot_ceremony`), shutter-collapse sleep ceremony (`chrono_sleep_ceremony`).<br>• **Procedural Physical Cartridges & Arcade PCBs**: Full `104×108` & mini `52×62` hardware art for **NES** (notched grey cart + grip ribs + connector teeth), **CPS-1** (JAMMA PCB + 4 brass corner holes + 4 ROM ICs + gold edge fingers + amber marquee), **MVS** (ribbed black cart + cyan spine), **SNES** (beveled shoulders + side grip grooves + violet banner), **Genesis** (curved top arch + right lock notch + cobalt stripe), with word-boundary wrapped titles (`draw_wrapped_words`) and live Save/Cheat/Favorite LEDs.<br>• **Home Launcher (`chrono_draw_home_frame`)**: Top `CHRONO [OS]` bar + Hero `CONTINUE PLAYING` card (Recent Top 3 L/R carousel + mini cartridge + save time + 1-tap `A` resume) + 6-card horizontal Console Dock (`NES`, `CPS1`, `MVS`, `SNES`, `GEN`, `FAV`) with 3px active lift.<br>• **Split Cartridge Library (`chrono_draw_library_frame`)**: Left 9-row cleaned list with compact status dots + Right live physical cartridge & metadata card; `A` = zero-friction auto-resume/launch, `B` = Cartridge Detail Drawer (Resume / New Game / Favorite / Direct Cheats / Delete State / Keymap / Info), `L/R` or `SEL/STA` = 3-frame animated console switch.<br>• **Dual-Pane Control Hub (`chrono_show_control_hub`)**: Replaces ALL Retro-Go nested dialogs (`System Menu`, `Options`, `Time`, `Date`, `About`, `Debug`) with 4 full-screen tabs (`DISPLAY` / `POWER` / `CLOCK` / `SYSTEM`), live 4-swatch theme switching, inline `H:M:S / Y-M-D` editing, live battery telemetry, and single `odroid_settings_commit()` on exit. |
+| `M` | `Makefile.common` | Added `Core/Src/retro-go/chrono_os.c` to Bank 2 core `C_SOURCES`. |
+| `M` | `Core/Src/retro-go/rg_main.c` | Pruned ~580 lines of legacy Retro-Go nested menus; implemented `chrono_platform_get_hw_info()`, `chrono_platform_update_debug_clock()`, `chrono_platform_reboot_stock_os()`; wired `app_logo()`, `app_sleep_logo()`, `app_check_data_loop()`, and `retro_loop()` to CHRONO OS. |
+| `M` | `Core/Inc/retro-go/rg_ui_njemu.h`<br>`Core/Src/retro-go/rg_ui_njemu.c` | • Added shared ChronoDeck primitives: `njemu_ui_draw_card` (chamfered corners + soft shadow), `njemu_ui_draw_chamfer_pill`, 8 procedural 1-bit `16×12` hardware/OS icons, procedural beveled 7-segment LCD digits (`njemu_ui_draw_7seg_digit`), platform signature accent colors (`njemu_emu_accent_color`), and display-layer ROM title cleaner (`njemu_clean_rom_title`).<br>• Replaced text help table with **Visual Zelda Game & Watch Controller Keymap** (`njemu_draw_help_overlay_frame`) showing physical handheld silhouette, live per-preset/per-system callouts, and green Turbo indicators.<br>• Added **CHRONO Watch Mode** (`njemu_show_watch_mode`): P0 64 MHz precision 7-segment LCD clock with ghost segments, `CHRONO WATCH` emblem header, date/weekday, battery, and last-played strip.<br>• Replaced legacy 4-tab Pause Menu with **Two-Column In-Game Action Deck** (`njemu_draw_action_deck_frame` + `njemu_pause_menu`): Left `ACTIONS` card (7 high-frequency actions) + Right `QUICK DECK` card (Bri/Vol bars, Speed, live Input Preset/Swap, Cheats, Core & Video, Keymap) + clean full-width sub-sheets (`Input & Turbo`, `Live Cheats`, `Core & Video`, `CPS-1 DIP Switches`). |
+| `M` | `Core/Inc/retro-go/rg_emulators.h`<br>`Core/Src/retro-go/rg_emulators.c` | Added `emulator_get_recent_files(out, max_count)` (sorted by `rom_config_t.recent_seq`), `emulator_show_cheats_dialog(file, repaint)`, `emulator_show_file_info_ex(file, repaint)`, and cleaned dialog titles via `njemu_clean_rom_title()`. |
+| `M` | `Core/Inc/retro-go/gui.h`<br>`Core/Src/retro-go/gui.c` | Upgraded fallback list helpers & theme palettes (8 curated themes in `gui_colors[]`, default `Zelda Gold`) and `gui_draw_notice` chamfered pill. |
+| `M` | `Core/Src/porting/odroid_overlay.c` | Unified `odroid_overlay_draw_dialog()` into matching CHRONO chamfered cards + soft drop shadow + 2px header accent + flush-aligned graphical Brightness/Volume bars. Kept `odroid_overlay_draw_battery_hud()` and `odroid_overlay_draw_perf_hud()` pixel-identical (`GW_HUD_BAR_H = 18`, `y = 0..17`). |
+| `M` | `Core/Src/porting/common.c` | Replaced legacy bulky top-right vertical overlay bar (which hid Battery HUD) with sleek **Bottom-Center Floating Capsule Toasts** (`y = 216..234`, 850 ms auto-clear) for Vol/Mute, Brightness, Save/Load/No-State, Speedup, Turbo A/B, and Screenshot. Battery HUD stays permanently visible & flicker-free! |
 
-## 3. Verified Memory & Flash Budgets (16 MB Active Dual-Boot Build)
-
-Measured via `make check-binary GNW_TARGET=zelda EXTFLASH_SIZE_MB=16 INTFLASH_BANK=2 EXTFLASH_OFFSET=4194304` (`dino` + `wof` + 16 NES games):
-
-| Region | Before Refactor | After Refactor | Capacity | Free | Improvement |
-| :--- | ---: | ---: | ---: | ---: | :--- |
-| **`flash`** (Internal Bank 2) | `258,188 B` | **`185,804 B`** | `262,144 B` | **`76,340 B`** | **-72.4 KB** (with NJEMU UI + 8 Semantic Themes + Config v11 + Aligned HUDs + Cheat Engine!) |
-| **`dtcram`** (0-wait DTCM) | `127,392 B` | **`70,480 B`** | `131,072 B` | **`60,592 B`** | **-56.9 KB** (deleted 56 KB dead overlay buffers!) |
-| **`extflash`** (OSPI @ +4 MB) | `12,185,944 B` | **`12,141,000 B`** | `12,201,984 B` | **`60,984 B`** | **-57.2 KB** (no `ines-correct.h`/`md5`, 8 RGB888 palettes, active boards only) |
-| **`itcm_cps1`** (0-wait ITCM) | `63,280 B` | **`63,280 B`** | `65,536 B` | `2,256 B` | Unchanged (full M68K + Z80 + blitter in ITCM) |
-| **`itcm_nes`** (0-wait ITCM) | `45,352 B` | **`43,976 B`** | `65,536 B` | `21,560 B` | -1.4 KB |
-| **`ram_emu_nes_fceu`** | `115,732 B` | **`101,708 B`** | `741,376 B` | `639,668 B` | -14.0 KB (624 KB free for ROM unpack!) |
-| **`ram_emu_cps1`** | `360,000 B` | **`360,080 B`** | `741,376 B` | `381,296 B` | 372 KB free for Z80 cache + Tile Cache |
+### Hardware Silkscreen Button Philosophy (Zelda Game & Watch)
+- **`GAME`**: On Home = launch active Hero game / enter selected Console; in Library / Watch / Control Hub = return cleanly to **Home Launcher**.
+- **`TIME`**: Anywhere in OS = **1-tap toggle CHRONO Watch Mode**; inside In-Game Action Deck = open **Visual Zelda G&W Keymap**.
+- **`PAUSE/SET`**: Anywhere in OS = **1-tap toggle Dual-Pane Control Hub** (fixes the previous UX flaw where `PAUSE/SET` accidentally relaunched an exited game!); in-game tap = **Two-Column Action Deck**; in-game hold >220 ms = isolated shortcut combos (`+A/B` Save/Load, `+U/D` Brightness, `+L/R` Volume, `+T` Speed, `+SEL/STA` Turbo, `+PWR` Sleep No Save).
+- **`A` / `B`**: In Library & Hero = `A` launches immediately (auto-resuming saved state if present), `B` opens the **Cartridge Detail Drawer** (New Game, Cheats, Favorite, Delete State, Keymap, Info).
 
 ---
 
-## 4. NJEMU-Style Controls Quick Reference (Zelda Game & Watch)
+## 4. Five-Emulator Architecture (Committed Baseline `a95e985`)
 
-### ROM Browser
-- **`D-Pad Up/Down`**: Scroll ROMs (accelerating repeat) | **`SELECT` / `START`**: Page Up / Page Down (11 rows)
-- **`D-Pad Left/Right`**: Switch System Tab (`[NES n]` / `[CPS1 n]` / `[* n]` Favorites)
-- **`A`**: **1-Tap Instant Launch** (if unsaved) or **Resume / New Game** card (if saved, showing RTC timestamp)
-- **`B`**: **Game Options** (`Start/Resume`, `Add/Remove Favorite (*)`, `Cheats`, `Delete Save`, `Game Info`)
-- **`GAME`**: **System Menu** (`Display & Power`, `Date & Time`, `About & Debug`, `Reboot to Zelda Stock OS`)
-- **`TIME`**: **Contextual Help Overlay** (Zelda button legend)
-- **`PAUSE/SET`**: **1-Tap Quick-Resume** most recently played game!
-- **`POWER`**: Deep Sleep (`D-Pad + POWER`: Reboot)
+| System | Core & Frontend Paths | Packer / Format | Key Technical Highlights |
+| :--- | :--- | :--- | :--- |
+| **NES** | `fceumm-go/` (clean submodule) + `Core/Src/porting/nes_fceu/fast_core/` + `main_nes_fceu.c` | Raw `.nes` (active boards auto-detected by `parse_roms.py` -> `build/nes_boards.mk`) | ITCM hot 6502/PPU/APU/mappers; zero-malloc `cheat.c` (GG6/GG8/RAM/PAR); FCEUX surgical backports; 8 palettes; 24 kHz Eco / 48 kHz HQ audio. |
+| **CPS-1** | `cps1_core/` + `Core/Src/porting/cps1/main_cps1.c` | `tools/cps1_packer/cps1_pack` -> `.cps1x` (Tier-1 / Tier-2 Nibble-RLE + AXI Tile Cache) | Zero-wait ITCM Cyclone/C68K + CZ80; YM2151 + OKI6295 + QSound 24 kHz mono; 93C46 EEPROM Service Menu; 8-bit DIP A/B/C editor; vertical Yoko 90°/Tate (`1941`). |
+| **Neo Geo MVS** | `mvs_core/` + `Core/Src/porting/mvs/main_mvs.c` | `tools/mvs_packer/mvs_pack` -> `.mvsx` + `mvs_bios.bin` | ITCM 68K+Z80; 16 kHz YM2610 (ADPCM-A/B + FM + SSG) with zero-decode mute; fixed `B/A/SEL/STA = A/B/C/D`, `GAME/TIME = 1P/Coin`; UniBIOS & Hardware Test menu. |
+| **Super NES** | `snes_core/` + `Core/Src/porting/snes/main_snes.c` | `tools/snes_packer/snes_pack` -> `.snesx` (LZ4-HC 16 KB XIP pages) | ITCM 65816 + PPU; 16 kHz anti-aliased S-DSP; 4 button presets + 6-key physical Turbo; XIP-safe cheats; `6bd8919` fix for `frame_integrator` clamp & Load State reset (fixed Contra III Bomb freeze). |
+| **Sega Genesis** | `gen_core/` + `Core/Src/porting/gen/main_gen.c` | `tools/gen_packer/gen_pack` -> `.mdx` (LZ4-HC 16 KB XIP pages) | ITCM 68K+Z80+VDP (`C68K_BUS_GENESIS`, `CZ80_PREFIX_GENESIS`); native 53.3 kHz YM2612+PSG; 4 presets + 3/6-btn pad + region override; automatic `$00018E` ROM header checksum compensation for Game Genie cheats; `a95e985` fixes for 4-word SAT dirty tracking & YM7101 DMA fill/copy byte order (fixed Contra Hard Corps). |
 
-### In-Game & Flat Multi-Tab Pause Menu
-- **`PAUSE/SET` (tap)**: Open / Close **NJEMU Flat Pause Menu** (`[GAME | STATE | INPUT | CFG | DIP | CHT]`)
-  - **`SELECT` / `START`**: Switch tabs | **`D-Pad`**: Navigate / Adjust inline bars & `< Value >` | **`A`**: Confirm / Toggle | **`TIME`**: Help | **`B`/`PAUSE`**: Resume
-  - **`DIP` tab** (CPS1 non-QSound): Interactive 8-bit DIP A/B/C switch editor + reset-on-change prompt
-  - **`CFG` tab** (CPS1 QSound): **`Arcade Test / Service Menu`** pulses `CPS1_BTN_SERV` into Capcom's 93C46 EEPROM menu
-  - **`CHT` tab**: Live cheats toggled with `A` and applied immediately without exiting the menu
-- **`PAUSE/SET` (hold >220 ms)**: Gameplay input is isolated immediately + bottom macro-hint pill appears:
-  - **`+A`**: Quick Save | **`+B`**: Quick Load (guarded if empty!) | **`+Up/Down`**: Brightness | **`+Left/Right`**: Volume | **`+TIME`**: Fast-Forward | **`+START/SELECT`**: Toggle Turbo A/B | **`+POWER`**: Sleep without saving
+### Persistent Settings (`CONFIGFLASH`, `CONFIG_VERSION = 14`)
+- Defined in `Core/Inc/odroid/odroid_settings.h` & `Core/Src/porting/odroid_settings.c`.
+- 4 KB sector @ end of ExtFlash; stores global UI/power/audio/HUD settings + packed per-ROM `rom_config_t` (active cheats 32-bit bitmask, `save_time_packed`, `flags`, `recent_seq`, CPS1 DIPs, `video_cfg`, `turbo_cfg`, `turbo_ext`, `power_override`, `nes_oc_mode`).
+- **Rule**: If you ever change `rom_config_t` layout or add/remove ROMs shifting `rom->id` indices, bump `CONFIG_VERSION` and cleanly zero `rom[]` on migration (preserving global settings) to prevent stale per-ROM flags (e.g. accidental PAL region lockout).
 
 ---
 
-## 5. Critical Bugs Fixed & Invariants (DO NOT REGRESS!)
+## 5. Active 64 MB ROM Catalog (33 Games + MVS BIOS) & Memory Budgets
 
-1. **Fixed Critical Frozen `uptime_get()` Bug**: Removing `TIM1` previously froze `uptime_s` at `0`, silently breaking Auto-Dim, Auto-Sleep, 10 s battery polling, and 1 Hz clock updates. `uptime_get()` now cleanly returns `HAL_GetTick() / 1000U`.
-2. **Fixed Memory/Safety Bugs**: `ahb_calloc(count, size)` (was ignoring `count`!), `ahb_malloc` clamped to 64 KB `AHBSRAM1`, `itc_malloc`/`itc_calloc` redirected away from executable ITCM, `rg_realloc()` `DEBUG_RG_ALLOC` header offset fix, `odroid_display.c` Y-bounds/clipping fix, `odroid_settings.c` cheat bounds fix, `odroid_overlay.c` NULL value deref + `MAX_OPTIONS_COUNT` bounds check, `parse_roms.py` `"DiskDude!"` header sanitizer (restored `Mario Bros..nes` to Mapper 0).
-3. **Linker & Audio Invariants**: Keep `.overlay_cps1_itcm` AFTER `.data` in Bank 2, keep `audio_power_down()` using `HAL_SAI_DMAStop()` (never `DeInit`), keep `OSPI TimeOutPeriod = 512`, and NEVER call `gnwmanager disable-debug`.
+### Active ROMs (`roms/` inside `game-and-watch-retro-go/`)
+- **NES (16)**: `76in1kh.nes` (2.1M), `Contra (U) [!].invincible.nes`, `Contra Force (U) [!].invincible.nes`, `Crisis Force (J).invincible.nes`, `Cross Fire (J).zip.Cross Fire (J)-invincible.nes`, `Double Dragon II - The Revenge (U) (PRG1) [!].nes` (+ `.cht`), `Double Dragon III - The Sacred Stones (U) [!].invincible.nes`, `Jackal (U) [!].invincible.nes`, `Life Force (U) [!].invincible_no_death.nes`, `Mighty Final Fight (U) [!p].invincible.nes`, `POW-invincible.nes`, `Rush'n Attack (U) [!].invincible.nes`, `S.C.A.T. - Special Cybernetic Attack Team (U) [!p]-invincible.nes`, `SHADNINJ_MODIFIED.NES` (+ `.cht`), `Super Contra (J).invincible.nes`, `Teenage Mutant Ninja Turtles III - The Manhattan Project.nes` (+ `.cht`).
+- **CPS-1 (7, all with `.cht`)**: `1941` (2.3M), `captcomm` (3.8M), `dino` (5.1M), `ffight` (2.2M), `knights` (3.4M), `punisher` (4.9M), `wof` (4.6M).
+- **Neo Geo MVS (1, with `.cht`)**: `mslug.mvsx` (19M) + `mvs_bios.bin` (323K).
+- **Super NES (5, all with `.cht`)**: `Contra III - The Alien Wars (USA)` (853K), `Final Fight 3 (USA)` (2.2M), `Gradius III (USA)` (471K), `Super Mario World (USA)` (411K), `Teenage Mutant Ninja Turtles IV - Turtles in Time (USA)` (902K). *(Stashed games live in `roms_64mb_stash/` — `linux/test_snes.c` automatically checks `roms_64mb_stash/snes/` fallback).*
+- **Sega Genesis (4, all with `.cht`)**: `Contra - Hard Corps (USA, Korea)` (1.6M), `Sonic The Hedgehog 2 (World)` (842K), `Streets of Rage 2 (USA)` (1.3M), `Thunder Force IV (Europe)` (851K).
+
+### Verified Memory & Flash Footprint (`make check-binary`, 2026-12-15)
+
+| Region | Used | Capacity | Free | Notes |
+| :--- | ---: | ---: | ---: | :--- |
+| **`flash` (Bank 2 IntFlash)** | **`149,096 B`** | `262,144 B` | **`113,048 B`** | Includes entire CHRONO OS (all logos, cartridges, Home, Library, Control Hub, Action Deck, Watch, Keymap) |
+| **`extflash` (OSPI @ +4 MB)** | **`60,929,832 B`** | `61,026,304 B` | **`96,472 B`** | **+0 B growth** from CHRONO OS! Keep all UI assets in Bank 2 IntFlash! |
+| **`saveflash`** | `1,884,160 B` | `1,884,160 B` | `0 B` | Unified per-game savestate slots |
+| **`dtcram` (0-wait DTCM)** | **`91,856 B`** | `131,072 B` | **`39,216 B`** | Shared with `dtcm_gen` (`23,296 / 40,960 B`) |
+| **`ram_uc` (LTDC FB x2)** | `307,200 B` | `307,200 B` | `0 B` | Two 320×240 RGB565 framebuffers |
+| **`itcm_nes` / `cps1` / `mvs` / `snes` / `gen`** | `46,280` / `63,976` / `63,480` / `64,952` / `62,600 B` | `65,536 B` | `19.2K` / `1.5K` / `2.0K` / `584 B` / `2.9K` | Mutually exclusive overlays loaded into ITCM on game launch (`itcm_snes` has only 584 B free — watch carefully!) |
+| **`ram_emu_*` (AXI SRAM)** | NES `100K` · CPS1 `355K` · MVS `188K` · SNES `674K` · GEN `635K` | `741,376 B` | `640K` · `385K` · `553K` · `67K` · `106K` | Mutually exclusive overlays loaded on game launch |
+| **`ahbram` / `sram4`** | `88,320 B` / `32,768 B` | `131,072 B` / `32,768 B` | `42,752 B` / `0 B` | SAI audio DMA + scratch |
 
 ---
 
-## 6. Build, Test & Flash Playbook
+## 6. Hard-Won Lessons & Pitfalls (DO NOT REPEAT!)
 
+1. **CRITICAL — Bank 2 Changes Also Shift ExtFlash Overlay Call Addresses**:
+   - The 5 emulator overlays live at the tail of `gw_retro_go_extflash.bin` and call functions in Bank 2 (`common_ingame_overlay`, `njemu_pause_menu`, etc.). Whenever Bank 2 code changes, **ALWAYS flash BOTH `intflash.bin` AND incremental `extflash.bin` via `make flash_gnwmanager`** (hash-diff skips unchanged ~56 MB of ROMs and only updates ~3 overlay blocks in ~10 s). Flashing `intflash.bin` alone will HardFault on game launch!
+2. **CRITICAL — `gnwmanager` 3-Block Pipeline Flush Verification**:
+   - `gnwmanager` pipelines up to 3×256 KB blocks asynchronously (`blocking=False`). After any `make flash_gnwmanager` that wrote ExtFlash blocks, ALWAYS run a quick zero-diff verify (`gnwmanager flash ext build/gw_retro_go_extflash.bin --offset=4194304 -- start 0x08100000`) and confirm `0it` (0 blocks remaining) so no trailing overlay block is left unflushed!
+3. **Editing `.cht` Files Does Not Auto-Trigger `*_roms.c` Rebuild**:
+   - `build/rom_files.txt` only tracks filenames, not timestamps/hashes of `.cht` contents. Whenever you edit any `.cht` file, run `rm -f build/rom_files.txt` before `make`!
+4. **Top-Bar Perf HUD & Battery HUD Invariant**:
+   - Both `odroid_overlay_draw_perf_hud()` (top-left) and `odroid_overlay_draw_battery_hud()` (top-right) MUST remain exact height `GW_HUD_BAR_H = 18` (`y = 0..17`), with Battery HUD unconditionally drawn (never hidden by toasts). In-game capsule toasts MUST stay at bottom-center (`y = 216..234`).
+5. **Keep `fceumm-go` Submodule 100% Clean**:
+   - `Makefile` enforces `CheckDirtySubmodules`. All NES core fixes go in `Core/Src/porting/nes_fceu/fast_core/`.
+6. **Zero-ExtFlash Rule for UI**:
+   - Only `96,472 B` remains free in ExtFlash. Keep all UI code, procedural icons, logos, and cartridges inside Bank 2 IntFlash (`113 KB` free).
+
+---
+
+## 7. Build, Test, Visual Preview & Flash Playbook
+
+### Environment Setup
 ```bash
+export PATH="/home/star/.local/bin:$PATH"
 export GCC_PATH=/home/star/.local/toolchains/arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi/bin
-
-# 1. Run ALL host unit, parity & cheat tests (CPS1 + 5 NES ROMs + NES cheats + cps1_packer)
-make test
-
-# 2. Clean 16 MB dual-boot ARM build + automated binary/vector/size/submodule checks
-make clean && make -j$(nproc) \
-  GCC_PATH="$GCC_PATH" \
-  GNW_TARGET=zelda EXTFLASH_SIZE_MB=16 INTFLASH_BANK=2 EXTFLASH_OFFSET=4194304
-
-make check-binary \
-  GCC_PATH="$GCC_PATH" \
-  GNW_TARGET=zelda EXTFLASH_SIZE_MB=16 INTFLASH_BANK=2 EXTFLASH_OFFSET=4194304
-
-# 3. Safe Dual-Boot Flash (Bank 2 + ExtFlash @ +4MB ONLY — NEVER touch Bank 1 or 0..4MB!)
-/home/star/.local/bin/gnwmanager info
-/home/star/.local/bin/gnwmanager --verbosity info \
-  flash 0x08100000 build/gw_retro_go_intflash.bin \
-  -- flash ext build/gw_retro_go_extflash.bin --offset=4194304 \
-  -- start 0x08100000
+cd /home/star/work/game_watch/game-and-watch-retro-go
 ```
+
+### 1. Build 64 MB Dual-Boot Bank 2 Firmware & Binary Checks
+```bash
+make -j8 GNW_TARGET=zelda EXTFLASH_SIZE_MB=64 INTFLASH_BANK=2 EXTFLASH_OFFSET=4194304 GCC_PATH="$GCC_PATH"
+make check-binary GNW_TARGET=zelda EXTFLASH_SIZE_MB=64 INTFLASH_BANK=2 EXTFLASH_OFFSET=4194304 GCC_PATH="$GCC_PATH"
+```
+
+### 2. Run All 7 Host Regression Test Suites
+```bash
+make test
+# Runs: cps1, nes-fastcore (5 ROM parity + cheat stress), mvs, snes, gen (incl. Contra HC DMA regression), cps1_packer, mvs_packer
+```
+
+### 3. Safe Dual-Boot Incremental Flash + Verification (ONLY when user requests!)
+```bash
+# Step A: Flash Bank 2 IntFlash (0x08100000) + incremental ExtFlash (+4MB offset ONLY — never touches Bank 1 or 0..4MB!)
+make flash_gnwmanager GNW_TARGET=zelda EXTFLASH_SIZE_MB=64 INTFLASH_BANK=2 EXTFLASH_OFFSET=4194304 GCC_PATH="$GCC_PATH"
+
+# Step B: Confirm 0 remaining ExtFlash diff blocks & boot Bank 2
+gnwmanager flash ext build/gw_retro_go_extflash.bin --offset=4194304 -- start 0x08100000
+# Expected output: gw_retro_go_extflash.bin: 0it [00:00, ?it/s]
+```
+
+### 4. Host 1:1 Pixel Visual Preview Harness (Zero-Flash UI Verification!)
+A standalone Linux host renderer compiles the **real unmodified firmware UI sources** (`chrono_os.c`, `gui.c`, `rg_ui_njemu.c`, `rg_i18n.c`, `rg_logos.c`, `odroid_overlay.c`, `common.c`) against thin stubs and dumps 12 crisp 320×240 (2× PNG) screens + contact sheet `chrono_all_12.png`:
+```bash
+cd /home/star/.gemini/antigravity-cli/brain/5b6ae50e-6825-4ad4-9d6c-3b0b291d09c5/scratch/ui_preview
+REPO=/home/star/work/game_watch/game-and-watch-retro-go
+gcc -O2 -Wall -Wno-unused-function -I stubs \
+    -I "$REPO/Core/Inc" -I "$REPO/Core/Inc/odroid" -I "$REPO/Core/Inc/porting" \
+    -I "$REPO/Core/Inc/retro-go" -I "$REPO/Core/Inc/retro-go/i18n" -I "$REPO/Core/Src/retro-go/i18n" \
+    -DCHEAT_CODES=1 -DINTFLASH_BANK=2 -DGNW_TARGET_ZELDA=1 \
+    chrono_preview.c "$REPO/Core/Src/retro-go/chrono_os.c" "$REPO/Core/Src/retro-go/gui.c" \
+    "$REPO/Core/Src/retro-go/rg_ui_njemu.c" "$REPO/Core/Src/retro-go/i18n/rg_i18n.c" \
+    "$REPO/Core/Src/retro-go/rg_logos.c" "$REPO/Core/Src/porting/odroid_overlay.c" \
+    "$REPO/Core/Src/porting/common.c" \
+    -o chrono_preview && ./chrono_preview && python3 to_png_chrono.py
+```
+
+---
+
+## 8. Workspace Reference Directories (`/home/star/work/game_watch/`)
+- `game-and-watch-retro-go/` — **Active custom firmware repository** (`zelda-fc-cps1`).
+- `roms/` — Source ROM archive workspace (unpacked/raw ROMs outside firmware repo).
+- `game-and-watch-backup.20230309/` — Stock Zelda backup reference.
+- `FBNeo/`, `NJEMU/`, `fceux/`, `snes9x/`, `bsnes/`, `gwenesis/`, `picodrive/`, `Genesis-Plus-GX/`, `clownmdemu-core/` — Read-only upstream reference codebases used during emulator core porting.

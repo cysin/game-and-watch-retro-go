@@ -117,6 +117,7 @@ BUILD_DIR ?= build
 C_SOURCES += \
 Core/Src/retro-go/gui.c \
 Core/Src/retro-go/rg_ui_njemu.c \
+Core/Src/retro-go/chrono_os.c \
 Core/Src/porting/gw_alloc.c \
 Core/Src/retro-go/rg_main.c \
 Core/Src/retro-go/rg_rtc.c \
