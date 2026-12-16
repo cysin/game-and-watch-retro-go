@@ -1,8 +1,8 @@
 # Project Handoff — CHRONO OS (64 MB Dual-Boot Game & Watch Zelda)
 
-> **Last Updated**: 2026-12-15  
+> **Last Updated**: 2026-12-16  
 > **Primary Repository**: `/home/star/work/game_watch/game-and-watch-retro-go` (also mirrored at workspace root `/home/star/work/game_watch/handoff.md`)  
-> **Git Branch**: `zelda-fc-cps1` | **Status**: CHRONO OS overhaul committed & pushed (built, checked & host-tested; pending next hardware flash)  
+> **Git Branch**: `zelda-fc-cps1` | **Status**: CHRONO OS real-hardware polish & HardFault fix flashed, verified, committed & pushed  
 > **Hardware**: Nintendo Game & Watch: The Legend of Zelda (`STM32H7B0VBT6` Cortex-M7 @ 280 MHz, **upgraded 64 MB Macronix `MX25U51245GZ4I00` OSPI Flash**)  
 > **Active Emulators (5 Systems, 33 Games)**: **NES** · **Capcom CPS-1** · **SNK Neo Geo MVS** · **Super NES** · **Sega Genesis**  
 > **OS Shell**: **CHRONO OS** — 100% original handheld OS (custom horology hourglass logo, Home Launcher, Split Physical Cartridge Library, Dual-Pane Control Hub, Two-Column In-Game Action Deck, Watch Mode, Visual Zelda G&W Keymap, Bottom-Center Capsule Toasts).
@@ -11,21 +11,23 @@
 
 ## 1. Current State & Immediate Next Steps (READ FIRST!)
 
-### Committed State (Built, Tested, Visually Verified — Ready to Flash)
-The tip of `zelda-fc-cps1` inside `/home/star/work/game_watch/game-and-watch-retro-go` contains the complete **CHRONO OS** overhaul on top of `a95e985`:
-- **Status**:
+### Committed & Real-Hardware Flashed State (2026-12-16)
+The tip of `zelda-fc-cps1` inside `/home/star/work/game_watch/game-and-watch-retro-go` includes the complete **CHRONO OS** overhaul (`2571c86a`) plus the real-hardware polish & bugfix pass:
+- **2026-12-16 Real-Hardware Polish & Fixes**:
+  - **Boot & Sleep Ceremonies (`chrono_os.c`)**: Boot animation plays smoothly (70 ms/step, never aborted by held boot/dual-boot keys) and holds the finished screen for **3.0 s** before Home; Sleep ceremony holds the `STANDBY` screen for **1.0 s** followed by a crisp **2× faster 60 fps** horizontal shutter collapse.
+  - **Accurate Zelda Game & Watch Keymap + HardFault Fix (`rg_ui_njemu.c`, `rg_ui_njemu.h`, `chrono_os.c`)**: Rebuilt the handheld diagram to match the real Zelda G&W faceplate (`B`/`A` circular red parallel buttons at bottom-right, `SELECT`/`START` horizontal capsule directly above `B`/`A`, `GAME`/`TIME`/`PAUSE` vertical inner-right stack, `POWER` side button nub on upper-right edge, `G&W` top-left emblem, `D-PAD` lower-left, zero-crossing leaders). Fixed HardFault when opening `Controller Keymap` from the Game List drawer by guarding `*_fe_*()` overlay calls (`0x2404bxxx`) behind `overlay_live` (`ACTIVE_FILE != NULL && emu_id matches`) and reading persisted per-ROM settings safely from Bank 2 `odroid_settings_rom_get()`.
+  - **Quick Deck & Native 1.0x Lock (`rg_ui_njemu.c`, `common.c`, `common.h`)**: Completely removed game speed adjustment (Quick Deck row, `PAUSE+TIME` macro, toast, legend hints) so all 5 emulators run strictly at rock-solid native **1.0x** sync (with clean integrator reset on Pause Menu resume). Expanded `QUICK DECK` (`178 px`) to display full `"Brightness"` and `"Volume"` labels with right-aligned bars (`rx + 81`), and aligned all 6 `QUICK DECK` rows 1:1 horizontally with the left `ACTIONS` card.
+  - **UI Consistency & Navigation (`chrono_os.c`, `scripts/update_githash.sh`)**: Unified the `Continue Playing` 52×62 CPS-1 mini cartridge frame (removed bottom protruding fingers that collided with `"CPS1"`), kept the Cartridge Detail Drawer open when returning via `B` from `Cheats` / `Keymap` / `Cartridge Info` (preserving cursor and refreshing counts/status live), replaced UTF-8 `•` in the `SYSTEM` footer with ASCII `|` (fixing CP1252 garbled glyphs), and removed the legacy `"Rabbit (...)"` prefix from `GIT_HASH`.
+- **Verification Status**:
   - ✅ Committed & pushed on `origin/zelda-fc-cps1` (clean working tree, `fceumm-go` submodule 100% clean).
-  - ✅ Compiles cleanly with **0 warnings** for 64 MB Dual-Boot Bank 2.
-  - ✅ `make check-binary` passes: `[ OK ] SP=0x20020000 Reset=0x0811c5a5 intflash=149096/262144 extflash=60929832/62914560`.
-  - ✅ **0 bytes ExtFlash growth** (`60,929,832 B` identical to `a95e985`, `96,472 B` free); Bank 2 IntFlash has `113,048 B` (110 KB) free; DTCM has `39,216 B` free.
-  - ✅ All **7 host regression test suites** (`make test`) pass 100%.
-  - ✅ All **12 CHRONO OS screens** rendered 1:1 to 320×240 PNGs on host and pixel-verified (`chrono_all_12.png`).
-  - ⏳ **NOT YET FLASHED** to the physical Zelda Game & Watch (the device still runs the intermediate pre-CHRONO-OS UI build flashed earlier; flash only when user explicitly requests!).
+  - ✅ Compiles cleanly with **0 warnings** using system `/usr/bin/arm-none-eabi-gcc` (14.1.0) for 64 MB Dual-Boot Bank 2.
+  - ✅ `make check-binary` passes: `[ OK ] SP=0x20020000 Reset=0x0811d1c5 intflash=151064/262144 extflash=60929840/62914560`.
+  - ✅ All **7 host regression test suites** (`make test`) + launcher keymap overlay-trap test pass 100%.
+  - ✅ **Flashed & zero-diff verified (`0it`)** on the physical Zelda Game & Watch!
 
 ### Immediate Next Actions When Resuming
-1. If the user asks to **flash now**: run the safe incremental dual-boot flash command in Section 7 (flashes Bank 2 IntFlash + the ~3 changed ExtFlash emulator overlay blocks + verifies `0it` ExtFlash diff + boots `0x08100000`).
-2. After real-hardware testing of **CHRONO OS**, iterate on any visual/UX tweaks the user requests (use the 2-second host PNG preview harness in Section 7 before reflashing!).
-3. Note user direction: User explicitly decided **NOT to pursue GBA** (`不考虑GBA`) after technical feasibility evaluation; keep focus on the 5 existing 60 FPS consoles + CHRONO OS polish.
+1. Continue real-hardware testing of **CHRONO OS** across all 5 consoles and iterate on any visual/UX tweaks requested (always visually verify via host 1:1 PNG preview before reflashing; flash only when user explicitly requests!).
+2. Note user direction: User explicitly decided **NOT to pursue GBA** (`不考虑GBA`) and **NOT to include game speed adjustment**; keep focus on rock-solid native 60 FPS across the 5 consoles + CHRONO OS polish.
 
 ---
 
@@ -97,16 +99,16 @@ All CHRONO OS code & procedural art lives in **Bank 2 IntFlash** (`0 bytes` adde
 - **Super NES (5, all with `.cht`)**: `Contra III - The Alien Wars (USA)` (853K), `Final Fight 3 (USA)` (2.2M), `Gradius III (USA)` (471K), `Super Mario World (USA)` (411K), `Teenage Mutant Ninja Turtles IV - Turtles in Time (USA)` (902K). *(Stashed games live in `roms_64mb_stash/` — `linux/test_snes.c` automatically checks `roms_64mb_stash/snes/` fallback).*
 - **Sega Genesis (4, all with `.cht`)**: `Contra - Hard Corps (USA, Korea)` (1.6M), `Sonic The Hedgehog 2 (World)` (842K), `Streets of Rage 2 (USA)` (1.3M), `Thunder Force IV (Europe)` (851K).
 
-### Verified Memory & Flash Footprint (`make check-binary`, 2026-12-15)
+### Verified Memory & Flash Footprint (`make check-binary`, 2026-12-16)
 
 | Region | Used | Capacity | Free | Notes |
 | :--- | ---: | ---: | ---: | :--- |
-| **`flash` (Bank 2 IntFlash)** | **`149,096 B`** | `262,144 B` | **`113,048 B`** | Includes entire CHRONO OS (all logos, cartridges, Home, Library, Control Hub, Action Deck, Watch, Keymap) |
-| **`extflash` (OSPI @ +4 MB)** | **`60,929,832 B`** | `61,026,304 B` | **`96,472 B`** | **+0 B growth** from CHRONO OS! Keep all UI assets in Bank 2 IntFlash! |
+| **`flash` (Bank 2 IntFlash)** | **`151,064 B`** | `262,144 B` | **`111,080 B`** | Includes entire CHRONO OS (all logos, cartridges, Home, Library, Control Hub, Action Deck, Watch, Keymap) |
+| **`extflash` (OSPI @ +4 MB)** | **`60,929,840 B`** | `61,026,304 B` | **`96,464 B`** | Keep all UI assets in Bank 2 IntFlash! |
 | **`saveflash`** | `1,884,160 B` | `1,884,160 B` | `0 B` | Unified per-game savestate slots |
 | **`dtcram` (0-wait DTCM)** | **`91,856 B`** | `131,072 B` | **`39,216 B`** | Shared with `dtcm_gen` (`23,296 / 40,960 B`) |
 | **`ram_uc` (LTDC FB x2)** | `307,200 B` | `307,200 B` | `0 B` | Two 320×240 RGB565 framebuffers |
-| **`itcm_nes` / `cps1` / `mvs` / `snes` / `gen`** | `46,280` / `63,976` / `63,480` / `64,952` / `62,600 B` | `65,536 B` | `19.2K` / `1.5K` / `2.0K` / `584 B` / `2.9K` | Mutually exclusive overlays loaded into ITCM on game launch (`itcm_snes` has only 584 B free — watch carefully!) |
+| **`itcm_nes` / `cps1` / `mvs` / `snes` / `gen`** | `46,288` / `63,976` / `63,480` / `64,952` / `62,600 B` | `65,536 B` | `19.2K` / `1.5K` / `2.0K` / `584 B` / `2.9K` | Mutually exclusive overlays loaded into ITCM on game launch (`itcm_snes` has only 584 B free — watch carefully!) |
 | **`ram_emu_*` (AXI SRAM)** | NES `100K` · CPS1 `355K` · MVS `188K` · SNES `674K` · GEN `635K` | `741,376 B` | `640K` · `385K` · `553K` · `67K` · `106K` | Mutually exclusive overlays loaded on game launch |
 | **`ahbram` / `sram4`** | `88,320 B` / `32,768 B` | `131,072 B` / `32,768 B` | `42,752 B` / `0 B` | SAI audio DMA + scratch |
 
@@ -125,7 +127,11 @@ All CHRONO OS code & procedural art lives in **Bank 2 IntFlash** (`0 bytes` adde
 5. **Keep `fceumm-go` Submodule 100% Clean**:
    - `Makefile` enforces `CheckDirtySubmodules`. All NES core fixes go in `Core/Src/porting/nes_fceu/fast_core/`.
 6. **Zero-ExtFlash Rule for UI**:
-   - Only `96,472 B` remains free in ExtFlash. Keep all UI code, procedural icons, logos, and cartridges inside Bank 2 IntFlash (`113 KB` free).
+   - Only `96,464 B` remains free in ExtFlash. Keep all UI code, procedural icons, logos, and cartridges inside Bank 2 IntFlash (`111 KB` free).
+7. **CRITICAL — Never Call Emulator Overlay Functions (`0x2404bxxx`) From Launcher (`ACTIVE_FILE == NULL`)**:
+   - All `*_fe_*()` helpers live in mutually exclusive AXI SRAM overlays (`0x2404bxxx`) that are NOT loaded while in Home/Library/Control Hub. Any Bank 2 UI reachable from the launcher MUST guard overlay calls with `ACTIVE_FILE != NULL && emu_id_for_file(ACTIVE_FILE) == emu_id` and fall back to Bank 2 `odroid_settings_rom_get()`.
+8. **Single-Byte CP1252 Font — Pure ASCII Only in UI Strings**:
+   - `rg_i18n.c` renders single-byte CP1252 glyphs; multi-byte UTF-8 punctuation (such as `•` or `—`) in UI string literals will display as garbled characters. Use pure ASCII (`|`, `-`, `*`) in all UI strings!
 
 ---
 
@@ -134,14 +140,14 @@ All CHRONO OS code & procedural art lives in **Bank 2 IntFlash** (`0 bytes` adde
 ### Environment Setup
 ```bash
 export PATH="/home/star/.local/bin:$PATH"
-export GCC_PATH=/home/star/.local/toolchains/arm-gnu-toolchain-14.3.rel1-x86_64-arm-none-eabi/bin
 cd /home/star/work/game_watch/game-and-watch-retro-go
+# System /usr/bin/arm-none-eabi-gcc (Fedora 14.1.0) compiles cleanly with 0 warnings (no custom GCC_PATH needed).
 ```
 
 ### 1. Build 64 MB Dual-Boot Bank 2 Firmware & Binary Checks
 ```bash
-make -j8 GNW_TARGET=zelda EXTFLASH_SIZE_MB=64 INTFLASH_BANK=2 EXTFLASH_OFFSET=4194304 GCC_PATH="$GCC_PATH"
-make check-binary GNW_TARGET=zelda EXTFLASH_SIZE_MB=64 INTFLASH_BANK=2 EXTFLASH_OFFSET=4194304 GCC_PATH="$GCC_PATH"
+make -j8 GNW_TARGET=zelda EXTFLASH_SIZE_MB=64 INTFLASH_BANK=2 EXTFLASH_OFFSET=4194304
+make check-binary GNW_TARGET=zelda EXTFLASH_SIZE_MB=64 INTFLASH_BANK=2 EXTFLASH_OFFSET=4194304
 ```
 
 ### 2. Run All 7 Host Regression Test Suites
@@ -153,11 +159,13 @@ make test
 ### 3. Safe Dual-Boot Incremental Flash + Verification (ONLY when user requests!)
 ```bash
 # Step A: Flash Bank 2 IntFlash (0x08100000) + incremental ExtFlash (+4MB offset ONLY — never touches Bank 1 or 0..4MB!)
-make flash_gnwmanager GNW_TARGET=zelda EXTFLASH_SIZE_MB=64 INTFLASH_BANK=2 EXTFLASH_OFFSET=4194304 GCC_PATH="$GCC_PATH"
+gnwmanager flash 0x08100000 build/gw_retro_go_intflash.bin \
+  -- flash ext build/gw_retro_go_extflash.bin --offset=4194304 \
+  -- start 0x08100000
 
 # Step B: Confirm 0 remaining ExtFlash diff blocks & boot Bank 2
 gnwmanager flash ext build/gw_retro_go_extflash.bin --offset=4194304 -- start 0x08100000
-# Expected output: gw_retro_go_extflash.bin: 0it [00:00, ?it/s]
+# Expected output: 0it [00:00, ?it/s]
 ```
 
 ### 4. Host 1:1 Pixel Visual Preview Harness (Zero-Flash UI Verification!)

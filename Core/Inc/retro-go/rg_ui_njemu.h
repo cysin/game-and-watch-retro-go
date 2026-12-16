@@ -72,9 +72,10 @@ const char  *njemu_emu_short_tag(emu_id_t emu_id);
 /* Display-layer ROM title cleaner (does not mutate ROM filenames or IDs) */
 void njemu_clean_rom_title(const char *raw, char *out, size_t out_sz, rom_title_meta_t *meta);
 
-/* Visual Zelda Game & Watch Controller Keymap Overlay (TIME button in-game / Hub) */
+/* Visual Zelda Game & Watch Controller Keymap Overlay (TIME button in-game / Hub / Library) */
 void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id);
 void njemu_show_help_overlay(bool in_game, emu_id_t emu_id, void_callback_t repaint);
+void njemu_show_help_overlay_for_file(const retro_emulator_file_t *file, void_callback_t repaint);
 
 /* CHRONO Watch Mode (64 MHz Low-Power Precision Clock Standby) */
 void njemu_draw_watch_mode_frame(void);

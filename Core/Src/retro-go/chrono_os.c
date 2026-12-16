@@ -278,6 +278,10 @@ void chrono_draw_sleep_frame(int collapse_px)
 void chrono_boot_ceremony(void)
 {
     odroid_gamepad_state_t js;
+    bool released_once = false;
+
+    /* Phase 1: Play full 10-step boot animation smoothly (~70 ms/step) without
+     * being aborted by POWER / LEFT buttons still held from cold boot or dual-boot. */
     for (int step = 0; step <= 9; step++) {
         wdog_refresh();
         lcd_sleep_while_swap_pending();
@@ -285,33 +289,64 @@ void chrono_boot_ceremony(void)
         lcd_swap();
 
         odroid_input_read_gamepad(&js);
-        if (step >= 2 && js.bitmask != 0) break;
+        if (js.bitmask == 0) {
+            released_once = true;
+        }
 
-        uint32_t delay_ms = (step == 9) ? 90u : 32u;
-        uint32_t t0 = get_elapsed_time();
-        while (get_elapsed_time_since(t0) < delay_ms) {
-            wdog_refresh();
-            lcd_wait_for_vblank();
+        if (step < 9) {
+            uint32_t t0 = get_elapsed_time();
+            while (get_elapsed_time_since(t0) < 70u) {
+                wdog_refresh();
+                lcd_wait_for_vblank();
+                odroid_input_read_gamepad(&js);
+                if (js.bitmask == 0) {
+                    released_once = true;
+                }
+            }
+        }
+    }
+
+    /* Phase 2: Hold the completed boot screen for 3 seconds before entering Home.
+     * Only a deliberate fresh face-button press (A / B / GAME) after all boot keys
+     * have been released can skip the hold early. */
+    const uint16_t skip_mask = (uint16_t)((1u << GW_BTN_A) | (1u << GW_BTN_B) | (1u << GW_BTN_GAME));
+    uint32_t hold_t0 = get_elapsed_time();
+    while (get_elapsed_time_since(hold_t0) < 3000u) {
+        wdog_refresh();
+        lcd_wait_for_vblank();
+        odroid_input_read_gamepad(&js);
+        if (js.bitmask == 0) {
+            released_once = true;
+        } else if (released_once && (js.bitmask & skip_mask) != 0) {
+            break;
         }
     }
 }
 
 void chrono_sleep_ceremony(void)
 {
-    static const int steps[7] = { 0, 18, 42, 72, 98, 114, 120 };
-    for (int i = 0; i < 7; i++) {
+    /* Phase 1: Show full CHRONO OS STANDBY screen for 1.0 second */
+    wdog_refresh();
+    lcd_sleep_while_swap_pending();
+    chrono_draw_sleep_frame(0);
+    lcd_swap();
+    uint32_t hold_t0 = get_elapsed_time();
+    while (get_elapsed_time_since(hold_t0) < 1000u) {
+        wdog_refresh();
+        lcd_wait_for_vblank();
+    }
+
+    /* Phase 2: Crisp 60 fps (2x faster) horizontal shutter collapse (~216 ms total) */
+    static const int steps[12] = { 9, 18, 30, 42, 57, 72, 85, 98, 106, 112, 116, 120 };
+    for (int i = 0; i < 12; i++) {
         wdog_refresh();
         lcd_sleep_while_swap_pending();
-        if (i == 0) {
-            chrono_draw_sleep_frame(0);
-        } else {
-            chrono_draw_sleep_frame(0);
-            chrono_draw_sleep_frame(steps[i]);
-        }
+        chrono_draw_sleep_frame(0);
+        chrono_draw_sleep_frame(steps[i]);
         lcd_swap();
-        uint32_t t0 = get_elapsed_time();
-        uint32_t wait_ms = (i == 0) ? 70u : 22u;
-        while (get_elapsed_time_since(t0) < wait_ms) {
+        if (i == 11) {
+            /* Brief 2-frame hold on final gold horizontal line before cutting to black */
+            lcd_wait_for_vblank();
             wdog_refresh();
             lcd_wait_for_vblank();
         }
@@ -319,6 +354,7 @@ void chrono_sleep_ceremony(void)
     lcd_sleep_while_swap_pending();
     njemu_ui_fill_rect(0, 0, GW_LCD_WIDTH, GW_LCD_HEIGHT, 0x0000);
     lcd_swap();
+    lcd_sleep_while_swap_pending();
 }
 
 /* ============================================================================
@@ -346,15 +382,14 @@ void chrono_draw_cartridge_mini(int x, int y, emu_id_t eid, bool has_save)
         njemu_ui_fill_rect(x + 3, y + 4, 5, h - 10, bg_c);
         njemu_ui_fill_rect(x + w - 8, y + 4, 5, h - 10, bg_c);
     } else if (eid == EMU_ID_CPS1) {
-        /* Arcade JAMMA PCB with corner holes & gold edge fingers */
-        njemu_ui_draw_card(x, y, w, h - 5, body_c, brd_c, true);
+        /* Arcade PCB card (unified full 52x62 silhouette, 4 brass corner mounts + top IC chips) */
+        njemu_ui_draw_card(x, y, w, h, body_c, brd_c, true);
         njemu_ui_fill_rect(x + 3, y + 3, 2, 2, curr_colors->sel_c);
         njemu_ui_fill_rect(x + w - 5, y + 3, 2, 2, curr_colors->sel_c);
-        njemu_ui_fill_rect(x + 3, y + h - 10, 2, 2, curr_colors->sel_c);
-        njemu_ui_fill_rect(x + w - 5, y + h - 10, 2, 2, curr_colors->sel_c);
-        /* Gold JAMMA connector teeth */
-        for (int p = x + 8; p < x + w - 8; p += 4) {
-            njemu_ui_fill_rect(p, y + h - 5, 2, 5, curr_colors->sel_c);
+        njemu_ui_fill_rect(x + 3, y + h - 5, 2, 2, curr_colors->sel_c);
+        njemu_ui_fill_rect(x + w - 5, y + h - 5, 2, 2, curr_colors->sel_c);
+        for (int ic = 0; ic < 3; ic++) {
+            njemu_ui_draw_border(x + 11 + ic * 11, y + 4, 8, 5, brd_c);
         }
     } else {
         /* NES / MVS classic rectangular cart with top grip ribs */
@@ -1232,7 +1267,7 @@ void chrono_draw_control_hub_frame(int cat_idx, int row_idx, const chrono_hw_inf
     /* Footer inside SYSTEM card: CHRONO OS version tag */
     if (cat_idx == HUB_CAT_SYSTEM) {
         char ver[48];
-        snprintf(ver, sizeof(ver), "CHRONO OS 64M  •  %s", (hw && hw->git_hash[0]) ? hw->git_hash : "Dual-Boot");
+        snprintf(ver, sizeof(ver), "CHRONO OS 64M | %s", (hw && hw->git_hash[0]) ? hw->git_hash : "Dual-Boot");
         njemu_ui_fill_rect(px + 6, py + ph - 20, pw - 12, 1, border_c);
         i18n_draw_text_line(px + 10, (uint16_t)(py + ph - 16), pw - 20, ver, dis_c, surface_c, 1, curr_lang);
     }
@@ -1556,60 +1591,80 @@ static void chrono_instant_launch(retro_emulator_file_t *file)
 static void chrono_show_cartridge_drawer(retro_emulator_file_t *file)
 {
     if (!file) return;
-    /* Delegate to unified cartridge drawer options with CHRONO background repaint */
-    bool has_save = emu_file_has_save(file);
-    bool is_fav   = odroid_settings_rom_is_favorite(file->id);
-    char cheat_val[20] = "";
-    char ts[24] = "";
-
-    odroid_dialog_choice_t choices[10];
-    int idx = 0;
-    if (has_save) {
-        chrono_fmt_rtc_short(odroid_settings_rom_save_time_get(file->id), ts, sizeof(ts));
-        choices[idx++] = (odroid_dialog_choice_t){ 0, "Resume State",       ts, 1, NULL };
-        choices[idx++] = (odroid_dialog_choice_t){ 1, "New Game (Fresh)",   "", 1, NULL };
-    } else {
-        choices[idx++] = (odroid_dialog_choice_t){ 1, "Launch Cartridge",   "", 1, NULL };
-    }
-    choices[idx++] = (odroid_dialog_choice_t)ODROID_DIALOG_CHOICE_SEPARATOR;
-    choices[idx++] = (odroid_dialog_choice_t){ 3, is_fav ? "Remove Favorite (*)" : "Add Favorite (*)", "", 1, NULL };
-
-    int cht_act = 0, cht_tot = 0;
-    chrono_count_cheats(file, &cht_act, &cht_tot);
-    if (cht_tot > 0) {
-        snprintf(cheat_val, sizeof(cheat_val), "%d/%d", cht_act, cht_tot);
-        choices[idx++] = (odroid_dialog_choice_t){ 4, "Cheats", cheat_val, 1, NULL };
-    }
-    if (has_save) {
-        choices[idx++] = (odroid_dialog_choice_t){ 2, "Delete Saved State", "", 1, NULL };
-    }
-    choices[idx++] = (odroid_dialog_choice_t){ 6, "Controller Keymap", "", 1, NULL };
-    choices[idx++] = (odroid_dialog_choice_t){ 5, "Cartridge Info",    "", 1, NULL };
-    choices[idx++] = (odroid_dialog_choice_t)ODROID_DIALOG_CHOICE_LAST;
-
     char clean[48];
     njemu_clean_rom_title(file->name, clean, sizeof(clean), NULL);
-    int sel = odroid_overlay_dialog(clean, choices, 0, chrono_active_bg_repaint);
 
-    if (sel == 0 || sel == 1) {
-        gui_save_current_tab();
-        emulator_start(file, sel == 0, false, 0);
-    } else if (sel == 2) {
-        if (odroid_overlay_confirm("Delete saved state?", false, chrono_active_bg_repaint) == 1) {
-            store_erase(file->save_address, file->save_size);
-            odroid_settings_rom_save_time_set(file->id, 0u);
-            odroid_settings_commit();
+    int last_sel_id = -1;
+    while (true) {
+        /* Rebuild drawer options each pass so Cheat count / Favorite / Save state stay live */
+        bool has_save = emu_file_has_save(file);
+        bool is_fav   = odroid_settings_rom_is_favorite(file->id);
+        char cheat_val[20] = "";
+        char ts[24] = "";
+
+        odroid_dialog_choice_t choices[10];
+        int idx = 0;
+        if (has_save) {
+            chrono_fmt_rtc_short(odroid_settings_rom_save_time_get(file->id), ts, sizeof(ts));
+            choices[idx++] = (odroid_dialog_choice_t){ 0, "Resume State",       ts, 1, NULL };
+            choices[idx++] = (odroid_dialog_choice_t){ 1, "New Game (Fresh)",   "", 1, NULL };
+        } else {
+            choices[idx++] = (odroid_dialog_choice_t){ 1, "Launch Cartridge",   "", 1, NULL };
         }
-    } else if (sel == 3) {
-        odroid_settings_rom_toggle_favorite(file->id);
-        odroid_settings_commit();
-        emulator_refresh_favorites();
-    } else if (sel == 4) {
-        emulator_show_cheats_dialog(file, chrono_active_bg_repaint);
-    } else if (sel == 5) {
-        emulator_show_file_info_ex(file, chrono_active_bg_repaint);
-    } else if (sel == 6) {
-        njemu_show_help_overlay(true, emu_id_for_file(file), chrono_active_bg_repaint);
+        choices[idx++] = (odroid_dialog_choice_t)ODROID_DIALOG_CHOICE_SEPARATOR;
+        choices[idx++] = (odroid_dialog_choice_t){ 3, is_fav ? "Remove Favorite (*)" : "Add Favorite (*)", "", 1, NULL };
+
+        int cht_act = 0, cht_tot = 0;
+        chrono_count_cheats(file, &cht_act, &cht_tot);
+        if (cht_tot > 0) {
+            snprintf(cheat_val, sizeof(cheat_val), "%d/%d", cht_act, cht_tot);
+            choices[idx++] = (odroid_dialog_choice_t){ 4, "Cheats", cheat_val, 1, NULL };
+        }
+        if (has_save) {
+            choices[idx++] = (odroid_dialog_choice_t){ 2, "Delete Saved State", "", 1, NULL };
+        }
+        choices[idx++] = (odroid_dialog_choice_t){ 6, "Controller Keymap", "", 1, NULL };
+        choices[idx++] = (odroid_dialog_choice_t){ 5, "Cartridge Info",    "", 1, NULL };
+        choices[idx++] = (odroid_dialog_choice_t)ODROID_DIALOG_CHOICE_LAST;
+
+        int init_idx = 0;
+        if (last_sel_id >= 0) {
+            for (int i = 0; i < idx - 1; i++) {
+                if (choices[i].id == last_sel_id) {
+                    init_idx = i;
+                    break;
+                }
+            }
+        }
+
+        int sel = odroid_overlay_dialog(clean, choices, init_idx, chrono_active_bg_repaint);
+        if (sel < 0) {
+            break; /* B pressed in drawer -> return cleanly to Game List / Home */
+        }
+        last_sel_id = sel;
+
+        if (sel == 0 || sel == 1) {
+            gui_save_current_tab();
+            emulator_start(file, sel == 0, false, 0);
+            break;
+        } else if (sel == 2) {
+            if (odroid_overlay_confirm("Delete saved state?", false, chrono_active_bg_repaint) == 1) {
+                store_erase(file->save_address, file->save_size);
+                odroid_settings_rom_save_time_set(file->id, 0u);
+                odroid_settings_commit();
+                last_sel_id = -1;
+            }
+        } else if (sel == 3) {
+            odroid_settings_rom_toggle_favorite(file->id);
+            odroid_settings_commit();
+            emulator_refresh_favorites();
+        } else if (sel == 4) {
+            emulator_show_cheats_dialog(file, chrono_active_bg_repaint);
+        } else if (sel == 5) {
+            emulator_show_file_info_ex(file, chrono_active_bg_repaint);
+        } else if (sel == 6) {
+            njemu_show_help_overlay_for_file(file, chrono_active_bg_repaint);
+        }
     }
 }
 

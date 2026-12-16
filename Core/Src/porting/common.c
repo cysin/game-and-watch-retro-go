@@ -87,7 +87,6 @@ void common_emu_frame_loop_reset_integrator(void){
 }
 
 bool common_emu_frame_loop(void){
-    rg_app_desc_t *app = odroid_system_get_app();
     int16_t frame_time_10us = common_emu_state.frame_time_10us;
     int16_t elapsed_10us = 100 * get_elapsed_time_since(common_emu_state.last_sync_time);
     bool draw_frame = common_emu_state.skip_frames < 2;
@@ -115,37 +114,11 @@ bool common_emu_frame_loop(void){
         return true;
     }
 
-    switch(app->speedupEnabled){
-        case SPEEDUP_0_5x:
-            frame_time_10us *= 2;
-            break;
-        case SPEEDUP_0_75x:
-            frame_time_10us *= 5;
-            frame_time_10us /= 4;
-            break;
-        case SPEEDUP_1_25x:
-            frame_time_10us *= 4;
-            frame_time_10us /= 5;
-            break;
-        case SPEEDUP_1_5x:
-            frame_time_10us *= 2;
-            frame_time_10us /= 3;
-            break;
-        case SPEEDUP_2x:
-            frame_time_10us /= 2;
-            break;
-        case SPEEDUP_3x:
-            frame_time_10us /= 3;
-            break;
-    }
     frame_integrator += (elapsed_10us - frame_time_10us);
-    if (app->speedupEnabled == SPEEDUP_1x) {
-        if (frame_integrator < 0) frame_integrator = 0;
-        if (frame_integrator > (frame_time_10us << 2)) frame_integrator = frame_time_10us << 2;
-    }
+    if (frame_integrator < 0) frame_integrator = 0;
+    if (frame_integrator > (frame_time_10us << 2)) frame_integrator = frame_time_10us << 2;
     if(frame_integrator > frame_time_10us << 1) common_emu_state.skip_frames = 2;
     else if(frame_integrator > frame_time_10us) common_emu_state.skip_frames = 1;
-    else if(frame_integrator < -frame_time_10us) common_emu_state.pause_frames = 1;
     common_emu_state.skipped_frames += common_emu_state.skip_frames;
 
     return draw_frame;
@@ -179,8 +152,6 @@ static void common_menu_repaint_wrapper(void) {
 
 void common_emu_input_loop(odroid_gamepad_state_t *joystick, odroid_dialog_choice_t *game_options, void_callback_t repaint) {
     (void)game_options;
-    rg_app_desc_t *app = odroid_system_get_app();
-    static emu_speedup_t last_speedup = SPEEDUP_1_5x;
     static int8_t last_key = -1;
     static bool pause_pressed = false;
     static bool macro_activated = false;
@@ -225,17 +196,6 @@ void common_emu_input_loop(odroid_gamepad_state_t *joystick, odroid_dialog_choic
                 common_emu_state.startup_frames = 0;
 #endif
                 last_key = GW_BTN_GAME;
-            }
-            else if (joystick->values[GW_BTN_TIME]) {
-                /* Toggle Speedup */
-                last_key = GW_BTN_TIME;
-                if (app->speedupEnabled == SPEEDUP_1x) {
-                    app->speedupEnabled = last_speedup;
-                } else {
-                    last_speedup = app->speedupEnabled;
-                    app->speedupEnabled = SPEEDUP_1x;
-                }
-                set_ingame_overlay(INGAME_OVERLAY_SPEEDUP);
             }
             else if (joystick->values[GW_BTN_LEFT]) {
                 last_key = GW_BTN_LEFT;
@@ -331,6 +291,8 @@ void common_emu_input_loop(odroid_gamepad_state_t *joystick, odroid_dialog_choic
         clear_frames = 2;
 
         common_emu_state.startup_frames = 0;
+        common_emu_frame_loop_reset_integrator();
+        common_emu_state.last_sync_time = get_elapsed_time();
         sync_last_dma_counter = 0;
         sync_last_lcd_counter = 0;
         cpumon_stats.last_busy = 0;
@@ -530,7 +492,6 @@ uint8_t common_cpumon_get_wfi_pct(void) {
 
 void common_emu_dvfs_update(uint32_t busy_cycles, bool frame_skipped,
                             power_tier_t min_tier, power_tier_t max_tier) {
-    rg_app_desc_t *app = odroid_system_get_app();
     uint8_t profile = odroid_settings_effective_power_profile_get();
     power_tier_t cur = power_get_tier();
 
@@ -543,8 +504,8 @@ void common_emu_dvfs_update(uint32_t busy_cycles, bool frame_skipped,
     uint32_t ema_in = (pct > 100u) ? 100u : pct;
     dvfs_busy_ema_x8 = (uint16_t)(dvfs_busy_ema_x8 - (dvfs_busy_ema_x8 >> 3) + ema_in);
 
-    /* Performance profile or speedup active -> lock to P4 280 MHz */
-    if (profile == 2 || (app && app->speedupEnabled != SPEEDUP_1x)) {
+    /* Performance profile -> lock to P4 280 MHz */
+    if (profile == 2) {
         if (cur != POWER_TIER_P4_280M) {
             power_set_tier(POWER_TIER_P4_280M);
         }
@@ -774,7 +735,6 @@ static void draw_ingame_toast_capsule(const char *label, const char *val,
 }
 
 void common_ingame_overlay(void) {
-    rg_app_desc_t *app = odroid_system_get_app();
     int8_t level;
     uint8_t turbo_key;
     char vbuf[16];
@@ -794,7 +754,7 @@ void common_ingame_overlay(void) {
         njemu_ui_draw_card(6, 216, 308, 18, curr_colors->surface_c, curr_colors->sel_c, true);
         njemu_ui_fill_rect(7, 217, 3, 16, curr_colors->sel_c);
         i18n_draw_text_line(14, 219, 294,
-                            "A:Save   B:Load   U/D:Bri   L/R:Vol   T:Spd",
+                            "A:Save  B:Load  U/D:Bri  L/R:Vol  S/S:Turbo",
                             curr_colors->sel_fg_c, curr_colors->surface_c, 1, curr_lang);
     }
 
@@ -838,16 +798,6 @@ void common_ingame_overlay(void) {
         case INGAME_OVERLAY_NO_STATE:
             draw_ingame_toast_capsule("No Saved State", NULL, -1, 0, C_ORANGE);
             break;
-        case INGAME_OVERLAY_SPEEDUP: {
-            static const char * const spd_lbl[] = {
-                "0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x", "3.0x"
-            };
-            int si = (int)app->speedupEnabled - 1;
-            if (si < 0 || si > 6) si = 2;
-            draw_ingame_toast_capsule("Speed", spd_lbl[si], -1, 0,
-                                      (app->speedupEnabled == SPEEDUP_1x) ? curr_colors->dis_c : curr_colors->sel_c);
-            break;
-        }
     }
 }
 

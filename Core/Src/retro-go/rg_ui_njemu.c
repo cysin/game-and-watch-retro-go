@@ -24,6 +24,7 @@
 #include "odroid_audio.h"
 #include "odroid_display.h"
 #include "odroid_settings.h"
+#include "cps1_xip_format.h"
 
 /* ============================================================================
  * Direct-to-LTDC NJEMU Graphics Primitives (Zero DTCM Scratch Buffers)
@@ -578,16 +579,36 @@ static void format_short_rtc(uint32_t packed, char *out, size_t len)
     snprintf(out, len, "%02u-%02u %02u:%02u", mon, day, hr, min);
 }
 
-static void draw_round_btn(int x, int y, int r, uint16_t fill, uint16_t border)
+static void draw_round_btn(int cx, int cy, int r, uint16_t fill, uint16_t border)
 {
-    int d = r * 2;
-    njemu_ui_fill_rect(x + 1, y, d - 2, d, fill);
-    njemu_ui_fill_rect(x, y + 1, d, d - 2, fill);
-    njemu_ui_fill_rect(x + 1, y, d - 2, 1, border);
-    njemu_ui_fill_rect(x + 1, y + d - 1, d - 2, 1, border);
-    njemu_ui_fill_rect(x, y + 1, 1, d - 2, border);
-    njemu_ui_fill_rect(x + d - 1, y + 1, 1, d - 2, border);
+    uint16_t *fb = lcd_get_active_buffer();
+    int r2_out = r * r + r / 2;
+    int r2_in  = (r - 1) * (r - 1) + (r - 1) / 2;
+    for (int dy = -r; dy <= r; dy++) {
+        int py = cy + dy;
+        if ((unsigned)py >= (unsigned)GW_LCD_HEIGHT) continue;
+        uint16_t *row = &fb[py * GW_LCD_WIDTH];
+        for (int dx = -r; dx <= r; dx++) {
+            int px = cx + dx;
+            if ((unsigned)px >= (unsigned)GW_LCD_WIDTH) continue;
+            int d2 = dx * dx + dy * dy;
+            if (d2 <= r2_in) {
+                row[px] = fill;
+            } else if (d2 <= r2_out) {
+                row[px] = border;
+            }
+        }
+    }
 }
+
+static void draw_oval_btn(int x, int y, int w, int h, uint16_t fill)
+{
+    if (w < 4 || h < 3) return;
+    njemu_ui_fill_rect(x + 1, y, w - 2, h, fill);
+    njemu_ui_fill_rect(x, y + 1, w, h - 2, fill);
+}
+
+static const retro_emulator_file_t *s_help_preview_file = NULL;
 
 void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id)
 {
@@ -602,6 +623,15 @@ void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id)
     uint16_t muted     = curr_colors->dis_c;
     uint16_t badge_s_c = curr_colors->badge_s_c;
 
+    /* NEVER call *_fe_* overlay functions (0x2404bxxx) unless that exact emulator
+     * overlay is actually loaded and running in AXI SRAM! When previewing from the
+     * Game List / Home Drawer (ACTIVE_FILE == NULL), read persisted per-ROM settings
+     * safely from Bank 2 odroid_settings_rom_get() instead. */
+    bool overlay_live = (in_game && ACTIVE_FILE != NULL && emu_id_for_file(ACTIVE_FILE) == emu_id);
+    const retro_emulator_file_t *pfile = overlay_live ? ACTIVE_FILE : s_help_preview_file;
+    const rom_config_t *prc = pfile ? odroid_settings_rom_get(pfile->id) : NULL;
+    bool prc_valid = (prc && (prc->flags & ROM_FLAG_CONFIGURED));
+
     uint16_t sys_c = in_game ? njemu_emu_accent_color(emu_id) : accent;
     ui_icon_id_t sys_icon = in_game ? njemu_emu_icon_id(emu_id) : UI_ICON_DECK;
 
@@ -615,12 +645,17 @@ void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id)
     const char *r_pause = "Menu";
     const char *r_a     = "A";
     const char *r_b     = "B";
-    uint8_t turbo_mask  = in_game ? odroid_settings_turbo_mask_get() : 0u;
+    uint8_t turbo_mask  = 0u;
+    if (overlay_live) {
+        turbo_mask = odroid_settings_turbo_mask_get();
+    } else if (in_game && prc_valid) {
+        turbo_mask = (uint8_t)((prc->turbo_cfg & 3u) | ((prc->turbo_ext & 0x0Fu) << 2));
+    }
 
     if (!in_game) {
         snprintf(title, sizeof(title), "CHRONO OS  -  Zelda G&W Controls");
         lcd_tag = "CHRONO";
-        r_dpad  = "Nav / Move";
+        r_dpad  = "Nav/Move";
         r_sel   = "Prev Sys";
         r_sta   = "Next Sys";
         r_game  = "Home";
@@ -637,7 +672,8 @@ void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id)
             { "MD B", "MD C", "MD A", "MD Y",  "MD X", "MD Z"  },
             { "MD C", "MD B", "MD A", "Start", "Mode", "Start" },
         };
-        uint8_t pr = gen_fe_get_preset() & 3u;
+        uint8_t pr = overlay_live ? (gen_fe_get_preset() & 3u)
+                                  : (prc_valid ? ((prc->video_cfg >> 2) & 3u) : 0u);
         snprintf(title, sizeof(title), "SEGA GENESIS  [%s]", pr_names[pr]);
         lcd_tag = "GENESIS";
         r_b = map[pr][0]; r_a = map[pr][1]; r_sel = map[pr][2];
@@ -650,13 +686,15 @@ void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id)
             { "Y", "B", "L",   "R",   "A",   "Start" },
             { "Y", "B", "X",   "A",   "Sel", "Start" },
         };
-        uint8_t pr = snes_fe_get_preset() & 3u;
+        uint8_t pr = overlay_live ? (snes_fe_get_preset() & 3u)
+                                  : (prc_valid ? ((prc->video_cfg >> 2) & 3u) : 0u);
         snprintf(title, sizeof(title), "SUPER NES  [%s]", pr_names[pr]);
         lcd_tag = "SNES";
         r_b = map[pr][0]; r_a = map[pr][1]; r_sel = map[pr][2];
         r_sta = map[pr][3]; r_game = map[pr][4]; r_time = map[pr][5];
     } else if (emu_id == EMU_ID_MVS) {
-        bool sw = mvs_fe_get_swap_ab();
+        bool sw = overlay_live ? mvs_fe_get_swap_ab()
+                               : (prc_valid ? ((prc->flags & ROM_FLAG_SWAP_AB) != 0u) : false);
         snprintf(title, sizeof(title), "NEO GEO MVS  [4-Btn]");
         lcd_tag = "MVS";
         r_b = sw ? "MVS B" : "MVS A";
@@ -664,22 +702,40 @@ void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id)
         r_sel = "MVS C"; r_sta = "MVS D";
         r_game = "1P Sta"; r_time = "Coin";
     } else if (emu_id == EMU_ID_CPS1) {
-        bool sw = cps1_fe_get_swap_ab();
-        uint8_t gt = odroid_settings_cps1_gametime_mode_get();
+        bool sw = overlay_live ? cps1_fe_get_swap_ab()
+                               : (prc_valid ? ((prc->flags & ROM_FLAG_SWAP_AB) != 0u) : false);
+        uint8_t gt = overlay_live ? odroid_settings_cps1_gametime_mode_get()
+                                  : (prc_valid ? ((prc->turbo_cfg >> 5) & 3u)
+                                               : odroid_settings_cps1_gametime_mode_get());
+        bool is_dial = false;
+        uint8_t dial_mode = 0u;
+        if (overlay_live) {
+            is_dial = cps1_fe_is_dial();
+            dial_mode = cps1_fe_get_dial_mode();
+        } else if (pfile && pfile->address && pfile->size >= sizeof(cps1_xip_header_t)) {
+            const cps1_xip_header_t *hdr = (const cps1_xip_header_t *)pfile->address;
+            if (hdr->magic == CPS1X_MAGIC && (hdr->flags & CPS1X_FLAG_INPUT_DIAL)) {
+                is_dial = true;
+                dial_mode = (prc_valid && (prc->flags & ROM_FLAG_DIAL_AUTO)) ? 1u : 0u;
+            }
+        }
         snprintf(title, sizeof(title), "CAPCOM CPS-1  [Arcade]");
         lcd_tag = "CPS-1";
         r_b = sw ? "Btn 2" : "Btn 1";
         r_a = sw ? "Btn 1" : "Btn 2";
         r_sel = "Coin"; r_sta = "1P Sta";
-        if (cps1_fe_is_dial() && cps1_fe_get_dial_mode() == 0) {
+        if (is_dial && dial_mode == 0) {
             r_game = "Dial CW"; r_time = "Dial CCW";
         } else if (gt == 0) { r_game = "B3 / AB"; r_time = "Turbo 1"; }
         else if (gt == 1)   { r_game = "A+B";     r_time = "Turbo 1"; }
         else if (gt == 2)   { r_game = "Btn 3";   r_time = "Turbo 1"; }
         else                { r_game = "Turbo 1"; r_time = "Turbo 2"; }
     } else {
-        bool sw = nes_fe_get_swap_ab();
-        bool gt = (odroid_settings_nes_gametime_mode_get() != 0);
+        bool sw = overlay_live ? nes_fe_get_swap_ab()
+                               : (prc_valid ? ((prc->flags & ROM_FLAG_SWAP_AB) != 0u) : false);
+        bool gt = overlay_live ? (odroid_settings_nes_gametime_mode_get() != 0)
+                               : (prc_valid ? (((prc->turbo_cfg >> 5) & 3u) != 0u)
+                                            : (odroid_settings_nes_gametime_mode_get() != 0));
         snprintf(title, sizeof(title), "NINTENDO NES  [Gamepad]");
         lcd_tag = "NES";
         r_b = sw ? "NES A" : "NES B";
@@ -696,13 +752,30 @@ void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id)
     njemu_ui_draw_icon16x12(bx + 8, by + 5, sys_icon, sys_c);
     i18n_draw_text_line(bx + 30, by + 5, bw - 38, title, curr_colors->sel_fg_c, hdr_bg, 1, curr_lang);
 
-    /* Procedural Zelda Game & Watch Handheld Silhouette (centered: x=84..228, y=46..138) */
-    const int gx = 84, gy = 46, gw = 144, gh = 92;
+    /* Procedural Zelda Game & Watch Handheld Silhouette (146x88, exact ~1.66:1 aspect ratio)
+     * Matches physical Zelda G&W faceplate:
+     *   Left:   G&W emblem (top-left) + D-Pad (lower-left)
+     *   Center: Raised bezel + 4:3 LCD + Nintendo badge (no buttons below LCD)
+     *   Right:  GAME / TIME / PAUSE stacked vertically (top-right),
+     *           SELECT & START side-by-side capsule directly above B & A,
+     *           B & A parallel round red buttons at bottom-right,
+     *           POWER side button nub on upper-right edge. */
+    const int gx = 72, gy = 54, gw = 146, gh = 88;
     njemu_ui_draw_card(gx, gy, gw, gh, hdr_bg, accent, false);
     njemu_ui_draw_border(gx + 3, gy + 3, gw - 6, gh - 6, border_c);
 
-    /* Miniature LCD screen */
-    const int sx = gx + 35, sy = gy + 14, sw = 74, sh = 50;
+    /* Right-edge physical POWER side button nub */
+    njemu_ui_fill_rect(gx + gw, gy + 2, 3, 6, accent);
+
+    /* Top-left decorative GAME & WATCH square faceplate badge */
+    njemu_ui_draw_border(gx + 10, gy + 11, 16, 14, border_c);
+    njemu_ui_fill_rect(gx + 13, gy + 14, 10, 1, muted);
+    njemu_ui_fill_rect(gx + 16, gy + 17, 4,  1, muted);
+    njemu_ui_fill_rect(gx + 12, gy + 20, 12, 1, muted);
+
+    /* Center raised bezel + miniature 4:3 LCD screen + Nintendo oval below LCD */
+    njemu_ui_draw_border(gx + 35, gy + 6, 70, 76, border_c);
+    const int sx = gx + 39, sy = gy + 14, sw = 62, sh = 50;
     njemu_ui_fill_rect(sx, sy, sw, sh, bg_c);
     njemu_ui_draw_border(sx, sy, sw, sh, border_c);
     njemu_ui_draw_icon16x12(sx + (sw - 16) / 2, sy + 11, sys_icon, sys_c);
@@ -711,88 +784,101 @@ void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id)
         i18n_draw_text_line((uint16_t)(sx + (sw - tw) / 2), (uint16_t)(sy + 29),
                             (uint16_t)(sw - 4), lcd_tag, text_c, bg_c, 1, curr_lang);
     }
+    njemu_ui_draw_border(gx + 60, gy + 70, 20, 6, border_c);
 
-    /* Physical D-Pad (left of miniature LCD) */
-    njemu_ui_fill_rect(gx + 10, gy + 36, 18, 6, text_c);
-    njemu_ui_fill_rect(gx + 16, gy + 30, 6, 18, text_c);
-    njemu_ui_fill_rect(gx + 18, gy + 38, 2, 2, hdr_bg);
+    /* Physical D-Pad (lower-left of faceplate, aligned with SEL/STA & B/A) */
+    njemu_ui_fill_rect(gx + 9,  gy + 59, 18, 6, text_c);
+    njemu_ui_fill_rect(gx + 15, gy + 53, 6, 18, text_c);
+    njemu_ui_fill_rect(gx + 17, gy + 61, 2,  2, hdr_bg);
 
-    /* Physical SELECT & START pills (below miniature LCD) */
-    uint16_t c_sel = (turbo_mask & TURBO_PHYS_SELECT) ? badge_s_c : text_c;
-    uint16_t c_sta = (turbo_mask & TURBO_PHYS_START)  ? badge_s_c : text_c;
-    njemu_ui_fill_rect(gx + 43, gy + 72, 18, 6, c_sel);
-    njemu_ui_fill_rect(gx + 75, gy + 72, 18, 6, c_sta);
-
-    /* Physical GAME / TIME / PAUSE pills (top-right column on handheld) */
+    /* Physical GAME / TIME / PAUSE oval pills (top-right vertical stack, inner-right) */
     uint16_t c_game = (turbo_mask & TURBO_PHYS_GAME) ? badge_s_c : text_c;
     uint16_t c_time = (turbo_mask & TURBO_PHYS_TIME) ? badge_s_c : text_c;
-    njemu_ui_fill_rect(gx + 116, gy + 10, 18, 5, c_game);
-    njemu_ui_fill_rect(gx + 116, gy + 19, 18, 5, c_time);
-    njemu_ui_fill_rect(gx + 116, gy + 28, 18, 5, accent);
+    draw_oval_btn(gx + 111, gy + 8,  14, 5, c_game);
+    draw_oval_btn(gx + 111, gy + 17, 14, 5, c_time);
+    draw_oval_btn(gx + 111, gy + 26, 14, 5, accent);
 
-    /* Physical B & A round buttons (mid-right of handheld) */
-    uint16_t c_b = (turbo_mask & TURBO_PHYS_B) ? badge_s_c : sys_c;
-    uint16_t c_a = (turbo_mask & TURBO_PHYS_A) ? badge_s_c : accent;
-    draw_round_btn(gx + 113, gy + 54, 5, c_b, text_c);
-    draw_round_btn(gx + 126, gy + 44, 5, c_a, text_c);
+    /* Physical SELECT & START horizontal pills in shared capsule directly ABOVE B & A */
+    uint16_t c_sel = (turbo_mask & TURBO_PHYS_SELECT) ? badge_s_c : text_c;
+    uint16_t c_sta = (turbo_mask & TURBO_PHYS_START)  ? badge_s_c : text_c;
+    njemu_ui_fill_rect(gx + 109, gy + 51, 33, 9, bg_c);
+    njemu_ui_draw_border(gx + 109, gy + 51, 33, 9, border_c);
+    draw_oval_btn(gx + 112, gy + 53, 11, 5, c_sel);
+    draw_oval_btn(gx + 128, gy + 53, 11, 5, c_sta);
 
-    /* Leader lines & crisp Left / Bottom / Right callouts */
-    /* Left: POWER & D-PAD */
-    i18n_draw_text_line(bx + 8, gy + 2, 68, "PWR", accent, panel_bg, 1, curr_lang);
-    i18n_draw_text_line(bx + 8, gy + 14, 68, in_game ? "Save&Slp" : "Sleep", muted, panel_bg, 1, curr_lang);
-    njemu_ui_fill_rect(bx + 54, gy + 39, gx + 10 - (bx + 54), 1, border_c);
-    i18n_draw_text_line(bx + 8, gy + 32, 48, "D-PAD", accent, panel_bg, 1, curr_lang);
-    i18n_draw_text_line(bx + 8, gy + 45, 68, r_dpad, text_c, panel_bg, 1, curr_lang);
+    /* Physical B & A round buttons at bottom-right (parallel horizontal pair directly below SEL & STA) */
+    const uint16_t gw_red = UI_RGB565(220, 56, 56);
+    uint16_t c_b = (turbo_mask & TURBO_PHYS_B) ? badge_s_c : gw_red;
+    uint16_t c_a = (turbo_mask & TURBO_PHYS_A) ? badge_s_c : gw_red;
+    draw_round_btn(gx + 117, gy + 70, 5, c_b, text_c);
+    draw_round_btn(gx + 133, gy + 70, 5, c_a, text_c);
 
-    /* Bottom: SELECT & START */
-    njemu_ui_fill_rect(gx + 52, gy + 78, 1, 18, border_c);
-    njemu_ui_fill_rect(gx + 84, gy + 78, 1, 18, border_c);
-    {
-        char bsel[20], bsta[20];
-        snprintf(bsel, sizeof(bsel), "SEL: %s", r_sel);
-        snprintf(bsta, sizeof(bsta), "STA: %s", r_sta);
-        njemu_ui_draw_text_r(gx + 68, gy + 99, bsel,
-                             (turbo_mask & TURBO_PHYS_SELECT) ? badge_s_c : text_c, panel_bg, true);
-        i18n_draw_text_line(gx + 76, gy + 99, 96, bsta,
-                            (turbo_mask & TURBO_PHYS_START) ? badge_s_c : text_c, panel_bg, 1, curr_lang);
-    }
+    /* Leader lines & crisp Left / Right / Bottom callouts (zero crossings) */
+    /* Left: D-PAD */
+    i18n_draw_text_line(bx + 6, gy + 55, 44, "D-PAD", accent, panel_bg, 1, curr_lang);
+    njemu_ui_fill_rect(bx + 42, gy + 62, (gx + 9) - (bx + 42), 1, border_c);
+    i18n_draw_text_line(bx + 6, gy + 69, 58, r_dpad, text_c, panel_bg, 1, curr_lang);
 
-    /* Right column: GAME, TIME, PAUSE, A, B */
+    /* Right column: PWR (side edge), GAME, TIME, PAUSE, SELECT, START */
     const int rx = gx + gw + 8;
     const int rw = (bx + bw - 6) - rx;
-    char s_g[20], s_t[20], s_p[20], s_a[20], s_b[20];
-    snprintf(s_g, sizeof(s_g), "G:%s", r_game);
-    snprintf(s_t, sizeof(s_t), "T:%s", r_time);
-    snprintf(s_p, sizeof(s_p), "P:%s", r_pause);
-    snprintf(s_a, sizeof(s_a), "A:%s", r_a);
-    snprintf(s_b, sizeof(s_b), "B:%s", r_b);
+    char s_pwr[20], s_g[20], s_t[20], s_p[20], s_sel[20], s_sta[20], s_b[20], s_a[20];
+    snprintf(s_pwr, sizeof(s_pwr), "PWR:%s", in_game ? "Save&Slp" : "Sleep");
+    snprintf(s_g,   sizeof(s_g),   "G:%s",   r_game);
+    snprintf(s_t,   sizeof(s_t),   "T:%s",   r_time);
+    snprintf(s_p,   sizeof(s_p),   "P:%s",   r_pause);
+    snprintf(s_sel, sizeof(s_sel), "SEL:%s", r_sel);
+    snprintf(s_sta, sizeof(s_sta), "STA:%s", r_sta);
+    snprintf(s_b,   sizeof(s_b),   "B: %s",  r_b);
+    snprintf(s_a,   sizeof(s_a),   "A: %s",  r_a);
 
-    /* Crisp horizontal / stepped leader hairlines */
-    njemu_ui_fill_rect(gx + 134, gy + 12, rx - (gx + 134) - 2, 1, border_c);
-    njemu_ui_fill_rect(gx + 134, gy + 21, 5, 1, border_c);
-    njemu_ui_fill_rect(gx + 139, gy + 21, 1, 6, border_c);
-    njemu_ui_fill_rect(gx + 139, gy + 27, rx - (gx + 139) - 2, 1, border_c);
-    njemu_ui_fill_rect(gx + 134, gy + 30, 3, 1, border_c);
-    njemu_ui_fill_rect(gx + 137, gy + 30, 1, 14, border_c);
-    njemu_ui_fill_rect(gx + 137, gy + 44, rx - (gx + 137) - 2, 1, border_c);
-    njemu_ui_fill_rect(gx + 136, gy + 49, 4, 1, border_c);
-    njemu_ui_fill_rect(gx + 140, gy + 49, 1, 12, border_c);
-    njemu_ui_fill_rect(gx + 140, gy + 61, rx - (gx + 140) - 2, 1, border_c);
-    njemu_ui_fill_rect(gx + 118, gy + 64, 1, 14, border_c);
-    njemu_ui_fill_rect(gx + 118, gy + 78, rx - (gx + 118) - 2, 1, border_c);
+    /* PWR side nub -> top-right row */
+    njemu_ui_fill_rect(gx + gw + 1, gy - 11, 1, 13, border_c);
+    njemu_ui_fill_rect(gx + gw + 1, gy - 11, rx - (gx + gw + 1) - 2, 1, border_c);
+    /* GAME -> Row 1 */
+    njemu_ui_fill_rect(gx + 125, gy + 10, rx - (gx + 125) - 2, 1, border_c);
+    /* TIME -> Row 2 */
+    njemu_ui_fill_rect(gx + 125, gy + 19, 11, 1, border_c);
+    njemu_ui_fill_rect(gx + 136, gy + 19, 1,  7, border_c);
+    njemu_ui_fill_rect(gx + 136, gy + 26, rx - (gx + 136) - 2, 1, border_c);
+    /* PAUSE -> Row 3 */
+    njemu_ui_fill_rect(gx + 125, gy + 28, 6,  1, border_c);
+    njemu_ui_fill_rect(gx + 131, gy + 28, 1, 14, border_c);
+    njemu_ui_fill_rect(gx + 131, gy + 42, rx - (gx + 131) - 2, 1, border_c);
+    /* SELECT (top exit through open gap above capsule) -> Row 4 */
+    njemu_ui_fill_rect(gx + 117, gy + 47, 1,  4, border_c);
+    njemu_ui_fill_rect(gx + 117, gy + 47, 34, 1, border_c);
+    njemu_ui_fill_rect(gx + 151, gy + 47, 1, 11, border_c);
+    njemu_ui_fill_rect(gx + 151, gy + 58, rx - (gx + 151) - 2, 1, border_c);
+    /* START (right exit outside handheld) -> Row 5 */
+    njemu_ui_fill_rect(gx + 142, gy + 55, 6,  1, border_c);
+    njemu_ui_fill_rect(gx + 148, gy + 55, 1, 19, border_c);
+    njemu_ui_fill_rect(gx + 148, gy + 74, rx - (gx + 148) - 2, 1, border_c);
 
-    i18n_draw_text_line(rx, gy + 5,  rw, s_g, (turbo_mask & TURBO_PHYS_GAME) ? badge_s_c : text_c, panel_bg, 1, curr_lang);
-    i18n_draw_text_line(rx, gy + 21, rw, s_t, (turbo_mask & TURBO_PHYS_TIME) ? badge_s_c : text_c, panel_bg, 1, curr_lang);
-    i18n_draw_text_line(rx, gy + 38, rw, s_p, accent, panel_bg, 1, curr_lang);
-    i18n_draw_text_line(rx, gy + 55, rw, s_a, (turbo_mask & TURBO_PHYS_A) ? badge_s_c : curr_colors->sel_fg_c, panel_bg, 1, curr_lang);
-    i18n_draw_text_line(rx, gy + 72, rw, s_b, (turbo_mask & TURBO_PHYS_B) ? badge_s_c : curr_colors->sel_fg_c, panel_bg, 1, curr_lang);
+    i18n_draw_text_line(rx, gy - 17, rw, s_pwr, muted, panel_bg, 1, curr_lang);
+    i18n_draw_text_line(rx, gy + 4,  rw, s_g,   (turbo_mask & TURBO_PHYS_GAME)   ? badge_s_c : text_c, panel_bg, 1, curr_lang);
+    i18n_draw_text_line(rx, gy + 20, rw, s_t,   (turbo_mask & TURBO_PHYS_TIME)   ? badge_s_c : text_c, panel_bg, 1, curr_lang);
+    i18n_draw_text_line(rx, gy + 36, rw, s_p,   accent, panel_bg, 1, curr_lang);
+    i18n_draw_text_line(rx, gy + 52, rw, s_sel, (turbo_mask & TURBO_PHYS_SELECT) ? badge_s_c : text_c, panel_bg, 1, curr_lang);
+    i18n_draw_text_line(rx, gy + 68, rw, s_sta, (turbo_mask & TURBO_PHYS_START)  ? badge_s_c : text_c, panel_bg, 1, curr_lang);
+
+    /* Bottom parallel row: B (left) and A (right), directly below B & A buttons */
+    njemu_ui_fill_rect(gx + 117, gy + 76, 1, 27, border_c);
+    njemu_ui_fill_rect(gx + 110, gy + 103, 8, 1, border_c);
+    njemu_ui_draw_text_r(gx + 107, gy + 97, s_b,
+                         (turbo_mask & TURBO_PHYS_B) ? badge_s_c : curr_colors->sel_fg_c, panel_bg, true);
+
+    njemu_ui_fill_rect(gx + 133, gy + 76, 1, 27, border_c);
+    njemu_ui_fill_rect(gx + 133, gy + 103, 8, 1, border_c);
+    i18n_draw_text_line(gx + 143, gy + 97, (bx + bw - 6) - (gx + 143), s_a,
+                        (turbo_mask & TURBO_PHYS_A) ? badge_s_c : curr_colors->sel_fg_c, panel_bg, 1, curr_lang);
 
     /* Bottom 2-line Shortcut Legend Card */
     const int ly = by + bh - 56;
     njemu_ui_draw_card(bx + 8, ly, bw - 16, 34, alt_bg, border_c, false);
     if (in_game) {
         i18n_draw_text_line(bx + 14, ly + 4,  bw - 28, "P+A/B:Save/Load   P+U/D:Bri   P+L/R:Vol", text_c, alt_bg, 1, curr_lang);
-        i18n_draw_text_line(bx + 14, ly + 18, bw - 28, "P+T:Speed   P+SEL/STA:Turbo   P+PWR:NoSav", muted, alt_bg, 1, curr_lang);
+        i18n_draw_text_line(bx + 14, ly + 18, bw - 28, "P+SEL/STA:Turbo A/B     P+PWR:Sleep(NoSav)", muted, alt_bg, 1, curr_lang);
     } else {
         i18n_draw_text_line(bx + 14, ly + 4,  bw - 28, "A:Play/Resume  B:Details  GAME:Home", text_c, alt_bg, 1, curr_lang);
         i18n_draw_text_line(bx + 14, ly + 18, bw - 28, "TIME:Watch Mode   PAUSE:Control Hub", muted, alt_bg, 1, curr_lang);
@@ -813,6 +899,7 @@ void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id)
 
 void njemu_show_help_overlay(bool in_game, emu_id_t emu_id, void_callback_t repaint)
 {
+    bool actually_in_game = (in_game && ACTIVE_FILE != NULL);
     power_tier_t prev_tier = power_get_tier();
     power_set_tier(POWER_TIER_P0_64M);
 
@@ -822,7 +909,7 @@ void njemu_show_help_overlay(bool in_game, emu_id_t emu_id, void_callback_t repa
     uint32_t idle_start_s = uptime_get();
 
     while (1) {
-        if (!in_game) {
+        if (!actually_in_game) {
             uint16_t menu_to = odroid_settings_MainMenuTimeoutS_get();
             if (menu_to != 0 && (uptime_get() - idle_start_s) > menu_to) {
                 odroid_system_sleep();
@@ -846,7 +933,7 @@ void njemu_show_help_overlay(bool in_game, emu_id_t emu_id, void_callback_t repa
         if (js_help.bitmask != 0) {
             idle_start_s = uptime_get();
         }
-        if (common_power_check_idle(js_help.bitmask != 0, in_game)) {
+        if (common_power_check_idle(js_help.bitmask != 0, actually_in_game)) {
             njemu_input_init(&in, true);
             dirty = true;
             continue;
@@ -865,6 +952,13 @@ void njemu_show_help_overlay(bool in_game, emu_id_t emu_id, void_callback_t repa
         lcd_wait_for_vblank();
     }
     power_set_tier(prev_tier);
+}
+
+void njemu_show_help_overlay_for_file(const retro_emulator_file_t *file, void_callback_t repaint)
+{
+    s_help_preview_file = file;
+    njemu_show_help_overlay(file != NULL, file ? emu_id_for_file(file) : EMU_ID_UNKNOWN, repaint);
+    s_help_preview_file = NULL;
 }
 
 /* ============================================================================
@@ -1045,9 +1139,6 @@ static const char * const turbo_spd_lbl[5] = {
 static const char * const power_ov_lbl[4] = {
     "Global", "Auto Eco", "Max Batt", "Perf 280M"
 };
-static const char * const speed_lbl[] = {
-    "0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x", "3.0x"
-};
 
 static uint8_t count_active_cheats_local(const retro_emulator_file_t *file)
 {
@@ -1164,8 +1255,8 @@ void njemu_draw_action_deck_frame(emu_id_t emu_id, int col, int row, bool has_sa
         i18n_draw_text_line(29, 22, (uint16_t)(GW_LCD_WIDTH - 38 - sw), title, sel_fg_c, bg_c, 1, curr_lang);
     }
 
-    /* 3. Left Card: ACTIONS (x = 8..146, w = 138, y = 44..214, h = 170) */
-    const int lx = 8, ly = 44, lw = 138, lh = 170;
+    /* 3. Left Card: ACTIONS (x = 8..128, w = 120, y = 44..214, h = 170) */
+    const int lx = 8, ly = 44, lw = 120, lh = 170;
     njemu_ui_draw_card(lx, ly, lw, lh, surface_c, (col == 0) ? sel_c : border_c, true);
     njemu_ui_fill_rect(lx + 1, ly + 1, lw - 2, 18, main_c);
     njemu_ui_fill_rect(lx + 1, ly + 19, lw - 2, 1, border_c);
@@ -1189,15 +1280,14 @@ void njemu_draw_action_deck_frame(emu_id_t emu_id, int col, int row, bool has_sa
         i18n_draw_text_line(lx + 11, (uint16_t)(ry + 3), lw - 18, left_lbls[i], rfg, rbg, 1, curr_lang);
     }
 
-    /* 4. Right Card: QUICK DECK (x = 152..312, w = 160, y = 44..214, h = 170) */
-    const int rx = 152, ry0 = 44, rw = 160, rh = 170;
+    /* 4. Right Card: QUICK DECK (x = 134..312, w = 178, y = 44..214, h = 170) */
+    const int rx = 134, ry0 = 44, rw = 178, rh = 170;
     njemu_ui_draw_card(rx, ry0, rw, rh, surface_c, (col == 1) ? sel_c : border_c, true);
     njemu_ui_fill_rect(rx + 1, ry0 + 1, rw - 2, 18, main_c);
     njemu_ui_fill_rect(rx + 1, ry0 + 19, rw - 2, 1, border_c);
     i18n_draw_text_line(rx + 8, ry0 + 4, rw - 16, "QUICK DECK", (col == 1) ? sel_c : dis_c, main_c, 1, curr_lang);
 
-    rg_app_desc_t *app = odroid_system_get_app();
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 6; i++) {
         int ry = ry0 + 23 + i * 20;
         bool is_sel = (col == 1 && row == i);
         uint16_t rbg = is_sel ? sel_bg_c : ((i & 1) ? alt_c : surface_c);
@@ -1212,8 +1302,8 @@ void njemu_draw_action_deck_frame(emu_id_t emu_id, int col, int row, bool has_sa
             int bri = odroid_display_get_backlight();
             char v[12];
             snprintf(v, sizeof(v), "%d", bri + 1);
-            i18n_draw_text_line(rx + 11, (uint16_t)(ry + 3), 36, "Bri", rfg, rbg, 1, curr_lang);
-            njemu_ui_draw_bar(rx + 44, ry + 5, 76, 8, bri, ODROID_BACKLIGHT_LEVEL_COUNT - 1,
+            i18n_draw_text_line(rx + 11, (uint16_t)(ry + 3), 68, "Brightness", rfg, rbg, 1, curr_lang);
+            njemu_ui_draw_bar(rx + 81, ry + 5, 56, 8, bri, ODROID_BACKLIGHT_LEVEL_COUNT - 1,
                               sel_c, bg_c, is_sel ? sel_c : border_c);
             njemu_ui_draw_text_r(rx + rw - 8, ry + 3, v, is_sel ? sel_fg_c : sel_c, rbg, true);
         } else if (i == 1) {
@@ -1221,23 +1311,16 @@ void njemu_draw_action_deck_frame(emu_id_t emu_id, int col, int row, bool has_sa
             char v[12];
             if (vol == 0) strcpy(v, "MUTE");
             else snprintf(v, sizeof(v), "%d", vol);
-            i18n_draw_text_line(rx + 11, (uint16_t)(ry + 3), 36, "Vol", rfg, rbg, 1, curr_lang);
-            njemu_ui_draw_bar(rx + 44, ry + 5, 76, 8, vol, ODROID_AUDIO_VOLUME_MAX,
+            i18n_draw_text_line(rx + 11, (uint16_t)(ry + 3), 68, "Volume", rfg, rbg, 1, curr_lang);
+            njemu_ui_draw_bar(rx + 81, ry + 5, 56, 8, vol, ODROID_AUDIO_VOLUME_MAX,
                               vol == 0 ? C_ORANGE : sel_c, bg_c, is_sel ? sel_c : border_c);
             njemu_ui_draw_text_r(rx + rw - 8, ry + 3, v, vol == 0 ? C_ORANGE : (is_sel ? sel_fg_c : sel_c), rbg, true);
         } else if (i == 2) {
-            int si = (app ? (int)app->speedupEnabled : 3) - 1;
-            if (si < 0 || si > 6) si = 2;
-            char v[16];
-            snprintf(v, sizeof(v), "< %s >", speed_lbl[si]);
-            i18n_draw_text_line(rx + 11, (uint16_t)(ry + 3), 56, "Speed", rfg, rbg, 1, curr_lang);
-            njemu_ui_draw_text_r(rx + rw - 8, ry + 3, v, is_sel ? sel_fg_c : sel_c, rbg, true);
-        } else if (i == 3) {
             char v[20];
             snprintf(v, sizeof(v), "%s >", deck_input_summary(emu_id));
             i18n_draw_text_line(rx + 11, (uint16_t)(ry + 3), 52, "Input", rfg, rbg, 1, curr_lang);
             njemu_ui_draw_text_r(rx + rw - 8, ry + 3, v, is_sel ? sel_fg_c : sel_c, rbg, true);
-        } else if (i == 4) {
+        } else if (i == 3) {
             int tot = (ACTIVE_FILE && ACTIVE_FILE->cheat_count > 0)
                       ? ((ACTIVE_FILE->cheat_count < MAX_CHEAT_CODES) ? ACTIVE_FILE->cheat_count : MAX_CHEAT_CODES)
                       : 0;
@@ -1248,7 +1331,7 @@ void njemu_draw_action_deck_frame(emu_id_t emu_id, int col, int row, bool has_sa
             i18n_draw_text_line(rx + 11, (uint16_t)(ry + 3), 62, "Cheats", tot ? rfg : dis_c, rbg, 1, curr_lang);
             njemu_ui_draw_text_r(rx + rw - 8, ry + 3, v,
                                  tot == 0 ? dis_c : (act ? badge_c_c : (is_sel ? sel_fg_c : sel_c)), rbg, true);
-        } else if (i == 5) {
+        } else if (i == 4) {
             i18n_draw_text_line(rx + 11, (uint16_t)(ry + 3), 84, "Core & Video", rfg, rbg, 1, curr_lang);
             njemu_ui_draw_text_r(rx + rw - 8, ry + 3, "Setup >", is_sel ? sel_fg_c : dis_c, rbg, true);
         } else {
@@ -1303,7 +1386,6 @@ int njemu_pause_menu(void_callback_t repaint)
     njemu_input_init(&in, true);
     bool dirty = true;
     uint32_t last_sec = uptime_get();
-    rg_app_desc_t *app = odroid_system_get_app();
 
     while (1) {
         uint32_t now_s = uptime_get();
@@ -1845,6 +1927,7 @@ int njemu_pause_menu(void_callback_t repaint)
 
         /* Handle Two-Column Action Deck navigation & actions */
         if (tid == PTAB_GAME) {
+            int max_rows = (deck_col == 0) ? 7 : 6;
             if (k == GW_BTN_SELECT || k == GW_BTN_START) {
                 deck_col ^= 1;
                 if (deck_col == 0 && deck_row[0] == 2 && !has_save) deck_row[0] = 0;
@@ -1852,13 +1935,13 @@ int njemu_pause_menu(void_callback_t repaint)
                 continue;
             }
             if (k == GW_BTN_UP) {
-                deck_row[deck_col] = (deck_row[deck_col] + 6) % 7;
+                deck_row[deck_col] = (deck_row[deck_col] + max_rows - 1) % max_rows;
                 if (deck_col == 0 && deck_row[0] == 2 && !has_save) deck_row[0] = 1;
                 dirty = true;
                 continue;
             }
             if (k == GW_BTN_DOWN) {
-                deck_row[deck_col] = (deck_row[deck_col] + 1) % 7;
+                deck_row[deck_col] = (deck_row[deck_col] + 1) % max_rows;
                 if (deck_col == 0 && deck_row[0] == 2 && !has_save) deck_row[0] = 3;
                 dirty = true;
                 continue;
@@ -1932,12 +2015,7 @@ int njemu_pause_menu(void_callback_t repaint)
                     if (lv > ODROID_AUDIO_VOLUME_MAX) lv = ODROID_AUDIO_VOLUME_MAX;
                     odroid_audio_volume_set((int8_t)lv);
                     cfg_dirty = true;
-                } else if (r == 2 && (dir || enter)) {
-                    int s = (int)app->speedupEnabled + (dir ? dir : 1);
-                    if (s <= SPEEDUP_MIN) s = SPEEDUP_MAX - 1;
-                    if (s >= SPEEDUP_MAX) s = SPEEDUP_MIN + 1;
-                    app->speedupEnabled = (emu_speedup_t)s;
-                } else if (r == 3) {
+                } else if (r == 2) {
                     if (dir != 0) {
                         if (is_gen)       gen_fe_set_preset((uint8_t)((gen_fe_get_preset() + (dir < 0 ? 3u : 1u)) & 3u));
                         else if (is_snes) snes_fe_set_preset((uint8_t)((snes_fe_get_preset() + (dir < 0 ? 3u : 1u)) & 3u));
@@ -1949,21 +2027,21 @@ int njemu_pause_menu(void_callback_t repaint)
                         tid = PTAB_INPUT;
                         bg_redraws = 2;
                     }
-                } else if (r == 4) {
+                } else if (r == 3) {
                     if (dir < 0) {
                         deck_col = 0;
                     } else if (enter && ACTIVE_FILE && ACTIVE_FILE->cheat_count > 0) {
                         tid = PTAB_CHT;
                         bg_redraws = 2;
                     }
-                } else if (r == 5) {
+                } else if (r == 4) {
                     if (dir < 0) {
                         deck_col = 0;
                     } else if (enter) {
                         tid = PTAB_CFG;
                         bg_redraws = 2;
                     }
-                } else if (r == 6) {
+                } else if (r == 5) {
                     if (dir < 0) {
                         deck_col = 0;
                     } else if (enter) {
