@@ -185,6 +185,170 @@ void njemu_ui_draw_chamfer_pill(int x, int y, int w, int h, uint16_t bg, uint16_
     }
 }
 
+/* ============================================================================
+ * Unified CHRONO Horology Directional Triangles & Hardware Micro-Keycaps
+ * ========================================================================== */
+
+void njemu_ui_draw_tri_up(int cx, int y_top, int h, uint16_t color)
+{
+    for (int r = 0; r < h; r++) {
+        njemu_ui_fill_rect(cx - r, y_top + r, r * 2 + 1, 1, color);
+    }
+}
+
+void njemu_ui_draw_tri_down(int cx, int y_top, int h, uint16_t color)
+{
+    for (int r = 0; r < h; r++) {
+        int span = h - 1 - r;
+        njemu_ui_fill_rect(cx - span, y_top + r, span * 2 + 1, 1, color);
+    }
+}
+
+void njemu_ui_draw_tri_left(int x_tip, int cy, int w, uint16_t color)
+{
+    for (int col = 0; col < w; col++) {
+        njemu_ui_fill_rect(x_tip + col, cy - col, 1, col * 2 + 1, color);
+    }
+}
+
+void njemu_ui_draw_tri_right(int x_tip, int cy, int w, uint16_t color)
+{
+    for (int col = 0; col < w; col++) {
+        njemu_ui_fill_rect(x_tip - col, cy - col, 1, col * 2 + 1, color);
+    }
+}
+
+static int dir_keycap_width(ui_dir_key_t dir)
+{
+    return (dir == UI_KEY_LR) ? 17 : 13;
+}
+
+static int text_keycap_width(const char *key)
+{
+    int kw = i18n_get_text_width(key, curr_lang) + 6;
+    return (kw < 13) ? 13 : kw;
+}
+
+int njemu_ui_draw_dir_keycap(int x, int y, ui_dir_key_t dir,
+                             uint16_t bg, uint16_t border, uint16_t fg)
+{
+    int w = dir_keycap_width(dir);
+    const int h = 14;
+    njemu_ui_draw_chamfer_pill(x, y, w, h, bg, border, fg, NULL);
+    switch (dir) {
+    case UI_KEY_UP:
+        njemu_ui_draw_tri_up(x + w / 2, y + 4, 4, fg);
+        break;
+    case UI_KEY_DOWN:
+        njemu_ui_draw_tri_down(x + w / 2, y + 5, 4, fg);
+        break;
+    case UI_KEY_UD:
+        njemu_ui_draw_tri_up(x + w / 2, y + 3, 3, fg);
+        njemu_ui_draw_tri_down(x + w / 2, y + 8, 3, fg);
+        break;
+    case UI_KEY_LEFT:
+        njemu_ui_draw_tri_left(x + 4, y + 6, 4, fg);
+        break;
+    case UI_KEY_RIGHT:
+        njemu_ui_draw_tri_right(x + w - 5, y + 6, 4, fg);
+        break;
+    case UI_KEY_LR:
+    default:
+        njemu_ui_draw_tri_left(x + 3, y + 7, 4, fg);
+        njemu_ui_draw_tri_right(x + w - 4, y + 7, 4, fg);
+        break;
+    }
+    return w;
+}
+
+int njemu_ui_measure_footer_dir_hint(ui_dir_key_t dir, const char *label)
+{
+    int w = dir_keycap_width(dir);
+    if (label && label[0]) {
+        w += 3 + i18n_get_text_width(label, curr_lang);
+    }
+    return w;
+}
+
+int njemu_ui_measure_footer_key_hint(const char *key, const char *label)
+{
+    int w = text_keycap_width(key);
+    if (label && label[0]) {
+        w += 3 + i18n_get_text_width(label, curr_lang);
+    }
+    return w;
+}
+
+int njemu_ui_draw_footer_dir_hint(int x, int y, ui_dir_key_t dir,
+                                  const char *label, bool accent, uint16_t bar_bg)
+{
+    uint16_t kbg = curr_colors->surface_c;
+    uint16_t kbd = accent ? curr_colors->sel_c : curr_colors->border_c;
+    uint16_t kfg = accent ? curr_colors->sel_c : curr_colors->text_c;
+    int kw = njemu_ui_draw_dir_keycap(x, y, dir, kbg, kbd, kfg);
+    if (label && label[0]) {
+        int lw = i18n_get_text_width(label, curr_lang);
+        i18n_draw_text_line((uint16_t)(x + kw + 3), (uint16_t)(y + 1), (uint16_t)(lw + 2),
+                            label, accent ? curr_colors->sel_fg_c : curr_colors->text_c,
+                            bar_bg, 1, curr_lang);
+        return x + kw + 3 + lw;
+    }
+    return x + kw;
+}
+
+int njemu_ui_draw_footer_key_hint(int x, int y, const char *key,
+                                  const char *label, bool accent, uint16_t bar_bg)
+{
+    int kw = text_keycap_width(key);
+    uint16_t kbg = curr_colors->surface_c;
+    uint16_t kbd = accent ? curr_colors->sel_c : curr_colors->border_c;
+    uint16_t kfg = accent ? curr_colors->sel_c : curr_colors->sel_fg_c;
+    njemu_ui_draw_chamfer_pill(x, y, kw, 14, kbg, kbd, kfg, key);
+    if (label && label[0]) {
+        int lw = i18n_get_text_width(label, curr_lang);
+        i18n_draw_text_line((uint16_t)(x + kw + 3), (uint16_t)(y + 1), (uint16_t)(lw + 2),
+                            label, curr_colors->text_c, bar_bg, 1, curr_lang);
+        return x + kw + 3 + lw;
+    }
+    return x + kw;
+}
+
+void njemu_ui_draw_val_r(int x_right, int y, const char *val,
+                         uint16_t fg, uint16_t arr_c, uint16_t bg)
+{
+    if (!val || !val[0]) return;
+    size_t len = strlen(val);
+    if (len >= 4 && val[0] == '<' && val[len - 1] == '>') {
+        const char *s = val + 1;
+        const char *e = val + len - 1;
+        while (s < e && *s == ' ') s++;
+        while (e > s && *(e - 1) == ' ') e--;
+        char inner[40];
+        size_t n = (size_t)(e - s);
+        if (n >= sizeof(inner)) n = sizeof(inner) - 1;
+        memcpy(inner, s, n);
+        inner[n] = '\0';
+
+        int tw = i18n_get_text_width(inner, curr_lang);
+        njemu_ui_draw_tri_right(x_right - 1, y + 5, 3, arr_c);
+        njemu_ui_draw_text_r(x_right - 7, y, inner, fg, bg, true);
+        njemu_ui_draw_tri_left(x_right - 7 - tw - 7, y + 5, 3, arr_c);
+    } else if (len >= 2 && val[len - 1] == '>' && val[len - 2] == ' ') {
+        const char *e = val + len - 1;
+        while (e > val && *(e - 1) == ' ') e--;
+        char inner[40];
+        size_t n = (size_t)(e - val);
+        if (n >= sizeof(inner)) n = sizeof(inner) - 1;
+        memcpy(inner, val, n);
+        inner[n] = '\0';
+
+        njemu_ui_draw_tri_right(x_right - 1, y + 5, 3, arr_c);
+        njemu_ui_draw_text_r(x_right - 7, y, inner, fg, bg, true);
+    } else {
+        njemu_ui_draw_text_r(x_right, y, val, fg, bg, true);
+    }
+}
+
 /* 1-bit 16x12 procedural hardware & OS pixel-art icons (192 bytes in Bank 2 IntFlash) */
 static const uint16_t ui_icons_16x12[UI_ICON_COUNT][12] = {
     [UI_ICON_NES] = { /* Classic rectangular NES controller */
@@ -655,14 +819,14 @@ void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id)
     if (!in_game) {
         snprintf(title, sizeof(title), "CHRONO OS  -  Zelda G&W Controls");
         lcd_tag = "CHRONO";
-        r_dpad  = "Nav/Move";
-        r_sel   = "Prev Sys";
-        r_sta   = "Next Sys";
+        r_dpad  = "Nav/Sys";
+        r_sel   = "Options";
+        r_sta   = "Start";
         r_game  = "Home";
         r_time  = "Watch";
         r_pause = "Hub";
-        r_a     = "Play";
-        r_b     = "Details";
+        r_a     = "Start";
+        r_b     = "Home";
     } else if (emu_id == EMU_ID_GEN) {
         static const char * const pr_names[4] = { "Action 3B", "ABC 3B", "6-Btn", "Alt 3B" };
         static const char * const map[4][6] = {
@@ -880,20 +1044,23 @@ void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id)
         i18n_draw_text_line(bx + 14, ly + 4,  bw - 28, "P+A/B:Save/Load   P+U/D:Bri   P+L/R:Vol", text_c, alt_bg, 1, curr_lang);
         i18n_draw_text_line(bx + 14, ly + 18, bw - 28, "P+SEL/STA:Turbo A/B     P+PWR:Sleep(NoSav)", muted, alt_bg, 1, curr_lang);
     } else {
-        i18n_draw_text_line(bx + 14, ly + 4,  bw - 28, "A:Play/Resume  B:Details  GAME:Home", text_c, alt_bg, 1, curr_lang);
+        i18n_draw_text_line(bx + 14, ly + 4,  bw - 28, "A/STA:Start  SEL:Options  B/G:Home", text_c, alt_bg, 1, curr_lang);
         i18n_draw_text_line(bx + 14, ly + 18, bw - 28, "TIME:Watch Mode   PAUSE:Control Hub", muted, alt_bg, 1, curr_lang);
     }
 
-    /* Footer */
+    /* Footer: clean single-key close cue (A / B / TIME all still close) */
     njemu_ui_fill_rect(bx + 1, by + bh - 18, bw - 2, 17, hdr_bg);
     njemu_ui_fill_rect(bx + 1, by + bh - 19, bw - 2, 1, border_c);
     {
-        const char *fmsg = in_game && turbo_mask
-            ? "Green = Turbo Active  |  A/B/TIME: Close"
-            : "Press A / B / TIME to close";
-        int fw = i18n_get_text_width(fmsg, curr_lang);
-        i18n_draw_text_line((uint16_t)(bx + (bw - fw) / 2), (uint16_t)(by + bh - 15),
-                            (uint16_t)(bw - 12), fmsg, muted, hdr_bg, 1, curr_lang);
+        const int fy = by + bh - 16;
+        int w_cls = njemu_ui_measure_footer_key_hint("B", "Close");
+        if (in_game && turbo_mask) {
+            njemu_ui_fill_rect(bx + 12, fy + 4, 6, 6, badge_s_c);
+            i18n_draw_text_line(bx + 22, (uint16_t)(fy + 1), 130, "Turbo Active", badge_s_c, hdr_bg, 1, curr_lang);
+            (void)njemu_ui_draw_footer_key_hint(bx + bw - 12 - w_cls, fy, "B", "Close", true, hdr_bg);
+        } else {
+            (void)njemu_ui_draw_footer_key_hint(bx + (bw - w_cls) / 2, fy, "B", "Close", true, hdr_bg);
+        }
     }
 }
 
@@ -973,7 +1140,6 @@ void njemu_draw_watch_mode_frame(void)
     uint16_t sel_c     = curr_colors->sel_c;
     uint16_t sel_fg_c  = curr_colors->sel_fg_c;
     uint16_t text_c    = curr_colors->text_c;
-    uint16_t dis_c     = curr_colors->dis_c;
     uint16_t border_c  = curr_colors->border_c;
     uint16_t ghost_c   = get_darken_pixel_d(border_c, bg_c, 22);
 
@@ -1050,10 +1216,15 @@ void njemu_draw_watch_mode_frame(void)
         njemu_ui_draw_chamfer_pill(32, 174, 256, 20, surface_c, border_c, sel_fg_c, strip);
     }
 
-    const char *hint = "GAME / TIME / B: Return to OS   PWR: Sleep";
-    int hw = i18n_get_text_width(hint, curr_lang);
-    i18n_draw_text_line((uint16_t)((GW_LCD_WIDTH - hw) / 2), 202,
-                        (uint16_t)(hw + 4), hint, dis_c, bg_c, 1, curr_lang);
+    /* Unified centered hardware keycap footer inside Watch bezel */
+    {
+        const int fy = 200;
+        int tot_w = njemu_ui_measure_footer_key_hint("B", "Return") + 18
+                  + njemu_ui_measure_footer_key_hint("PWR", "Sleep");
+        int fx = (GW_LCD_WIDTH - tot_w) / 2;
+        fx = njemu_ui_draw_footer_key_hint(fx, fy, "B", "Return", true, bg_c) + 18;
+        (void)njemu_ui_draw_footer_key_hint(fx, fy, "PWR", "Sleep", false, bg_c);
+    }
 }
 
 void njemu_show_watch_mode(void)
@@ -1260,7 +1431,8 @@ void njemu_draw_action_deck_frame(emu_id_t emu_id, int col, int row, bool has_sa
     njemu_ui_draw_card(lx, ly, lw, lh, surface_c, (col == 0) ? sel_c : border_c, true);
     njemu_ui_fill_rect(lx + 1, ly + 1, lw - 2, 18, main_c);
     njemu_ui_fill_rect(lx + 1, ly + 19, lw - 2, 1, border_c);
-    i18n_draw_text_line(lx + 8, ly + 4, lw - 16, "ACTIONS", (col == 0) ? sel_c : dis_c, main_c, 1, curr_lang);
+    njemu_ui_fill_rect(lx + 7, ly + 5, 3, 9, (col == 0) ? sel_c : dis_c);
+    i18n_draw_text_line(lx + 14, ly + 4, lw - 20, "ACTIONS", (col == 0) ? sel_c : dis_c, main_c, 1, curr_lang);
 
     static const char * const left_lbls[7] = {
         "Resume Game", "Save & Continue", "Load State",
@@ -1285,7 +1457,8 @@ void njemu_draw_action_deck_frame(emu_id_t emu_id, int col, int row, bool has_sa
     njemu_ui_draw_card(rx, ry0, rw, rh, surface_c, (col == 1) ? sel_c : border_c, true);
     njemu_ui_fill_rect(rx + 1, ry0 + 1, rw - 2, 18, main_c);
     njemu_ui_fill_rect(rx + 1, ry0 + 19, rw - 2, 1, border_c);
-    i18n_draw_text_line(rx + 8, ry0 + 4, rw - 16, "QUICK DECK", (col == 1) ? sel_c : dis_c, main_c, 1, curr_lang);
+    njemu_ui_fill_rect(rx + 7, ry0 + 5, 3, 9, (col == 1) ? sel_c : dis_c);
+    i18n_draw_text_line(rx + 14, ry0 + 4, rw - 20, "QUICK DECK", (col == 1) ? sel_c : dis_c, main_c, 1, curr_lang);
 
     for (int i = 0; i < 6; i++) {
         int ry = ry0 + 23 + i * 20;
@@ -1319,7 +1492,7 @@ void njemu_draw_action_deck_frame(emu_id_t emu_id, int col, int row, bool has_sa
             char v[20];
             snprintf(v, sizeof(v), "%s >", deck_input_summary(emu_id));
             i18n_draw_text_line(rx + 11, (uint16_t)(ry + 3), 52, "Input", rfg, rbg, 1, curr_lang);
-            njemu_ui_draw_text_r(rx + rw - 8, ry + 3, v, is_sel ? sel_fg_c : sel_c, rbg, true);
+            njemu_ui_draw_val_r(rx + rw - 8, ry + 3, v, is_sel ? sel_fg_c : sel_c, is_sel ? sel_c : dis_c, rbg);
         } else if (i == 3) {
             int tot = (ACTIVE_FILE && ACTIVE_FILE->cheat_count > 0)
                       ? ((ACTIVE_FILE->cheat_count < MAX_CHEAT_CODES) ? ACTIVE_FILE->cheat_count : MAX_CHEAT_CODES)
@@ -1329,24 +1502,51 @@ void njemu_draw_action_deck_frame(emu_id_t emu_id, int col, int row, bool has_sa
             if (tot == 0) strcpy(v, "None");
             else snprintf(v, sizeof(v), "%u/%d >", (unsigned)act, tot);
             i18n_draw_text_line(rx + 11, (uint16_t)(ry + 3), 62, "Cheats", tot ? rfg : dis_c, rbg, 1, curr_lang);
-            njemu_ui_draw_text_r(rx + rw - 8, ry + 3, v,
-                                 tot == 0 ? dis_c : (act ? badge_c_c : (is_sel ? sel_fg_c : sel_c)), rbg, true);
+            njemu_ui_draw_val_r(rx + rw - 8, ry + 3, v,
+                                tot == 0 ? dis_c : (act ? badge_c_c : (is_sel ? sel_fg_c : sel_c)),
+                                is_sel ? sel_c : dis_c, rbg);
         } else if (i == 4) {
             i18n_draw_text_line(rx + 11, (uint16_t)(ry + 3), 84, "Core & Video", rfg, rbg, 1, curr_lang);
-            njemu_ui_draw_text_r(rx + rw - 8, ry + 3, "Setup >", is_sel ? sel_fg_c : dis_c, rbg, true);
+            njemu_ui_draw_val_r(rx + rw - 8, ry + 3, "Setup >", is_sel ? sel_fg_c : dis_c, is_sel ? sel_c : dis_c, rbg);
         } else {
             i18n_draw_text_line(rx + 11, (uint16_t)(ry + 3), 72, "Keymap", rfg, rbg, 1, curr_lang);
-            njemu_ui_draw_text_r(rx + rw - 8, ry + 3, "Zelda >", is_sel ? sel_fg_c : dis_c, rbg, true);
+            njemu_ui_draw_val_r(rx + rw - 8, ry + 3, "Zelda >", is_sel ? sel_fg_c : dis_c, is_sel ? sel_c : dis_c, rbg);
         }
     }
 
-    /* 5. Bottom Hint / Live Toast Bar (y = 220..239) */
+    /* 5. Unified 22px Context-Aware Hardware Keycap Bar / Live Toast (y = 218..239) */
     bool has_toast = (toast && toast[0]);
-    njemu_ui_fill_rect(0, 220, GW_LCD_WIDTH, 20, has_toast ? sel_c : main_c);
-    njemu_ui_fill_rect(0, 220, GW_LCD_WIDTH, 1, border_c);
-    i18n_draw_text_line(6, 224, GW_LCD_WIDTH - 12,
-                        has_toast ? toast : "SEL/STA:Col  A:OK  L/R:Adj  T:Keymap  B:Play",
-                        has_toast ? bg_c : text_c, has_toast ? sel_c : main_c, 1, curr_lang);
+    njemu_ui_fill_rect(0, 218, GW_LCD_WIDTH, 22, has_toast ? sel_c : main_c);
+    njemu_ui_fill_rect(0, 218, GW_LCD_WIDTH, 1, border_c);
+    if (has_toast) {
+        i18n_draw_text_line(8, 223, GW_LCD_WIDTH - 16, toast, bg_c, sel_c, 1, curr_lang);
+    } else {
+        int fx = 6;
+        const int fy = 222;
+        const int fgap = 7;
+        if (col == 0) {
+            fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Deck", true, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "OK", true, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Keymap", false, main_c) + fgap;
+            (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Play", false, main_c);
+        } else if (row <= 1) {
+            fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Adj", true, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "SEL", "Col", false, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Keymap", false, main_c) + fgap;
+            (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Play", false, main_c);
+        } else if (row == 2) {
+            fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Set", true, main_c) + 5;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "More", true, main_c) + 5;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "SEL", "Col", false, main_c) + 5;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Keys", false, main_c) + 5;
+            (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Play", false, main_c);
+        } else {
+            fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LEFT, "Actions", false, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "Open", true, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Keymap", false, main_c) + fgap;
+            (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Play", false, main_c);
+        }
+    }
 }
 
 int njemu_pause_menu(void_callback_t repaint)
@@ -1450,10 +1650,14 @@ int njemu_pause_menu(void_callback_t repaint)
                 njemu_ui_fill_rect(0, 38, GW_LCD_WIDTH, 2, sys_c);
                 njemu_ui_draw_icon16x12(8, 22, njemu_emu_icon_id(emu_id), sys_c);
                 i18n_draw_text_line(29, 22, 180, sname, sel_fg_c, bg_c, 1, curr_lang);
-                njemu_ui_draw_text_r(GW_LCD_WIDTH - 8, 22, "B: Action Deck", dis_c, bg_c, true);
+                {
+                    const char *blbl = (tid == PTAB_DIP) ? "Video" : "Deck";
+                    int bw_b = njemu_ui_measure_footer_key_hint("B", blbl);
+                    (void)njemu_ui_draw_footer_key_hint(GW_LCD_WIDTH - 8 - bw_b, 21, "B", blbl, false, bg_c);
+                }
 
-                /* Main Content Card */
-                const int px = 8, py = 44, pw = 304, ph = 172;
+                /* Main Content Card (y = 44..214, exact alignment with Action Deck & 22px footer) */
+                const int px = 8, py = 44, pw = 304, ph = 170;
                 njemu_ui_draw_card(px, py, pw, ph, surface_c, border_c, true);
 
                 int list_y = py + 20;
@@ -1810,7 +2014,7 @@ int njemu_pause_menu(void_callback_t repaint)
                 } else if (val[0]) {
                     bool is_on_val = (strcmp(val, "[ON]") == 0 || strcmp(val, "< ON >") == 0);
                     uint16_t vfg = !en ? dis_c : (is_on_val ? badge_s_c : (is_sel ? sel_fg_c : sel_c));
-                    njemu_ui_draw_text_r(px + text_w - 6, ry + 3, val, vfg, rbg, true);
+                    njemu_ui_draw_val_r(px + text_w - 6, ry + 3, val, vfg, is_sel ? sel_c : dis_c, rbg);
                 }
             }
 
@@ -1858,7 +2062,7 @@ int njemu_pause_menu(void_callback_t repaint)
                 } else if (tid == PTAB_DIP) {
                     hint = "Active-low: 1=OFF 0=ON. Reset to apply";
                 } else if (tid == PTAB_CHT) {
-                    hint = "Cheats apply live immediately (A:Toggle)";
+                    hint = "Cheats apply live immediately";
                 } else {
                     hint = "Per-game settings auto-saved on exit";
                 }
@@ -1868,12 +2072,26 @@ int njemu_pause_menu(void_callback_t repaint)
             i18n_draw_text_line(px + 6, py + ph - 15, pw - 12, hint,
                                 toast[0] ? bg_c : dis_c, toast[0] ? sel_c : alt_c, 1, curr_lang);
 
-                /* Footer Bar for Sub-Sheets (y = 220..239) */
-                njemu_ui_fill_rect(0, 220, GW_LCD_WIDTH, 20, main_c);
-                njemu_ui_fill_rect(0, 220, GW_LCD_WIDTH, 1, border_c);
-                i18n_draw_text_line(6, 224, GW_LCD_WIDTH - 12,
-                                    "A:Toggle  L/R:Adjust  T:Keymap  B:Action Deck",
-                                    text_c, main_c, 1, curr_lang);
+                /* Unified 22px Context-Aware Hardware Keycap Bar for Sub-Sheets (y = 218..239) */
+                njemu_ui_fill_rect(0, 218, GW_LCD_WIDTH, 22, main_c);
+                njemu_ui_fill_rect(0, 218, GW_LCD_WIDTH, 1, border_c);
+                {
+                    int fx = 6;
+                    const int fy = 222;
+                    const int fgap = 7;
+                    if (tid == PTAB_CHT) {
+                        fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_UD, "Select", false, main_c) + fgap;
+                        fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "Toggle", true, main_c) + fgap;
+                    } else if (tid == PTAB_DIP) {
+                        fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Bit", true, main_c) + fgap;
+                        fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "Toggle", true, main_c) + fgap;
+                    } else {
+                        fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Adjust", true, main_c) + fgap;
+                        fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "Toggle", true, main_c) + fgap;
+                    }
+                    fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Keymap", false, main_c) + fgap;
+                    (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Back", false, main_c);
+                }
             }
 
             lcd_swap();

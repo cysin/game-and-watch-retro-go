@@ -687,25 +687,39 @@ void chrono_draw_home_frame(int zone, int hero_idx, int dock_idx,
         const int tw = (hx + hw - 10) - tx;
         uint16_t card_bg = hero_focus ? sel_bg_c : surface_c;
 
-        i18n_draw_text_line(tx, hy + 6, 130, "CONTINUE PLAYING",
-                            hero_focus ? sel_c : dis_c, card_bg, 1, curr_lang);
+        /* Zone 0 header: active gold jewel pip when focused; mirrored [UP] keycap when Dock is focused */
+        if (hero_focus) {
+            njemu_ui_fill_rect(tx, hy + 7, 3, 9, sel_c);
+            i18n_draw_text_line((uint16_t)(tx + 7), (uint16_t)(hy + 6), 130, "CONTINUE PLAYING",
+                                sel_c, card_bg, 1, curr_lang);
+        } else {
+            int kw = njemu_ui_draw_dir_keycap(tx, hy + 5, UI_KEY_UP, main_c, sel_c, sel_c);
+            i18n_draw_text_line((uint16_t)(tx + kw + 5), (uint16_t)(hy + 6), 130, "CONTINUE PLAYING",
+                                text_c, card_bg, 1, curr_lang);
+        }
 
-        /* Recent carousel indicator (< • • • >) when >1 recent game */
+        /* Recent carousel indicator (< * = * >) with crisp procedural chevrons when >1 recent game */
         if (recent_n > 1) {
-            int dx = hx + hw - 10 - (recent_n * 9 + 14);
-            i18n_draw_text_line((uint16_t)dx, hy + 6, 10, "<", dis_c, card_bg, 1, curr_lang);
-            dx += 9;
+            int pips_w = (recent_n - 1) * 4 + 8 + (recent_n - 1) * 3;
+            int total_cw = 4 + 4 + pips_w + 4 + 4;
+            int dx = (hx + hw - 10) - total_cw;
+            int cy_p = hy + 11;
+            uint16_t arr_c = hero_focus ? sel_c : dis_c;
+            uint16_t act_c = hero_focus ? sel_c : dis_c;
+
+            njemu_ui_draw_tri_left(dx, cy_p, 4, arr_c);
+            dx += 8;
             for (int i = 0; i < recent_n; i++) {
-                njemu_ui_fill_rect(dx, hy + 10, (i == hero_idx) ? 8 : 4, 4,
-                                   (i == hero_idx) ? sel_c : border_c);
-                dx += (i == hero_idx) ? 11 : 7;
+                int pw = (i == hero_idx) ? 8 : 4;
+                njemu_ui_fill_rect(dx, cy_p - 2, pw, 4, (i == hero_idx) ? act_c : border_c);
+                dx += pw + 3;
             }
-            i18n_draw_text_line((uint16_t)dx, hy + 6, 10, ">", dis_c, card_bg, 1, curr_lang);
+            njemu_ui_draw_tri_right(dx + 4, cy_p, 4, arr_c);
         }
 
         char clean[56];
         njemu_clean_rom_title(rf->name, clean, sizeof(clean), NULL);
-        draw_wrapped_words(tx, hy + 22, tw, 2, clean, sel_fg_c, card_bg);
+        draw_wrapped_words(tx, hy + 23, tw, 2, clean, sel_fg_c, card_bg);
 
         /* Console pill + Save timestamp + Cheat pill */
         const char *stag = njemu_emu_short_tag(reid);
@@ -741,7 +755,7 @@ void chrono_draw_home_frame(int zone, int hero_idx, int dock_idx,
         i18n_draw_text_line(hx + 72, hy + 52, 220, "your 64MB pocket cartridge archive.", dis_c, surface_c, 1, curr_lang);
     }
 
-    /* 3. CONSOLE DOCK (6 Interactive Hardware Cards, y = 123..213) */
+    /* 3. CONSOLE DOCK (6 Interactive Hardware Cards, y = 121..213) */
     int n_tabs = gui.tabcount;
     if (n_tabs > 6) n_tabs = 6;
     if (dock_idx < 0) dock_idx = 0;
@@ -751,12 +765,27 @@ void chrono_draw_home_frame(int zone, int hero_idx, int dock_idx,
     emu_id_t sel_eid = chrono_tab_emu_id(sel_tab);
     uint16_t sel_sys_c = njemu_emu_accent_color(sel_eid);
 
-    i18n_draw_text_line(10, 123, 90, "CONSOLES", (zone == 1) ? sel_c : dis_c, bg_c, 1, curr_lang);
+    /* Zone 1 Seam Header: fixed vertical bar + "CONSOLES" (constant geometry across both zones) */
+    {
+        uint16_t dock_hdr_c = (zone == 1) ? sel_c : dis_c;
+        njemu_ui_fill_rect(8, 123, 3, 9, dock_hdr_c);
+        i18n_draw_text_line(15, 122, 90, "CONSOLES", dock_hdr_c, bg_c, 1, curr_lang);
+    }
+
     if (sel_tab) {
         int cnt = sel_tab->is_empty ? 0 : sel_tab->listbox.length;
         char dinfo[40];
         snprintf(dinfo, sizeof(dinfo), "%s  (%d)", njemu_emu_full_name(sel_eid), cnt);
-        njemu_ui_draw_text_r(GW_LCD_WIDTH - 10, 123, dinfo, sel_sys_c, bg_c, true);
+        if (zone == 1) {
+            int dw = i18n_get_text_width(dinfo, curr_lang);
+            int rx_text = GW_LCD_WIDTH - 17;
+            njemu_ui_draw_tri_right(GW_LCD_WIDTH - 9, 127, 4, sel_c);
+            njemu_ui_draw_text_r(rx_text, 122, dinfo, sel_sys_c, bg_c, true);
+            njemu_ui_draw_tri_left(rx_text - dw - 10, 127, 4, sel_c);
+        } else {
+            uint16_t calm_sys = get_darken_pixel_d(sel_sys_c, dis_c, 70);
+            njemu_ui_draw_text_r(GW_LCD_WIDTH - 9, 122, dinfo, calm_sys, bg_c, true);
+        }
     }
 
     const int cw = 48, ch = 70, cgap = 3;
@@ -772,7 +801,7 @@ void chrono_draw_home_frame(int zone, int hero_idx, int dock_idx,
         int cx = dx0 + i * (cw + cgap);
         int cy = active ? 137 : 141;
         uint16_t cbg = active ? sel_bg_c : surface_c;
-        uint16_t cbd = active ? sel_c : (primed ? sc : border_c);
+        uint16_t cbd = active ? sel_c : (primed ? get_darken_pixel_d(sc, border_c, 60) : border_c);
 
         njemu_ui_draw_card(cx, cy, cw, ch, cbg, cbd, active);
         /* Signature color top cap */
@@ -796,12 +825,34 @@ void chrono_draw_home_frame(int zone, int hero_idx, int dock_idx,
                             (uint16_t)(cw - 4), cstr, active ? sel_c : dis_c, cbg, 1, curr_lang);
     }
 
-    /* 4. Bottom Silkscreen Action Bar (y = 218..239) */
+    /* 4. Context-Aware Silkscreen Hardware Keycap Bar (y = 218..239) */
     njemu_ui_fill_rect(0, 218, GW_LCD_WIDTH, 22, main_c);
     njemu_ui_fill_rect(0, 218, GW_LCD_WIDTH, 1, border_c);
-    i18n_draw_text_line(8, 223, 304,
-                        "A:Open   L/R:Select   TIME:Watch   PAUSE:Hub",
-                        text_c, main_c, 1, curr_lang);
+    {
+        int fx = 6;
+        const int fy = 222;
+        const int fgap = 8;
+        if (zone == 0) {
+            fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_DOWN, "Consoles", true, main_c) + fgap;
+            if (recent_n > 1) {
+                fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Recent", false, main_c) + fgap;
+            }
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "Play", true, main_c) + fgap;
+            if (recent_n <= 1) {
+                fx = njemu_ui_draw_footer_key_hint(fx, fy, "B", "Opt", false, main_c) + fgap;
+            }
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Watch", false, main_c) + fgap;
+            (void)njemu_ui_draw_footer_key_hint(fx, fy, "P", "Hub", false, main_c);
+        } else {
+            if (recent_n > 0) {
+                fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_UP, "Recent", true, main_c) + fgap;
+            }
+            fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Console", true, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "Open", true, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Watch", false, main_c) + fgap;
+            (void)njemu_ui_draw_footer_key_hint(fx, fy, "P", "Hub", false, main_c);
+        }
+    }
 }
 
 /* ============================================================================
@@ -835,36 +886,66 @@ void chrono_draw_library_frame(tab_t *tab, int x_off)
 
     njemu_ui_fill_rect(0, 0, GW_LCD_WIDTH, GW_LCD_HEIGHT, bg_c);
 
-    /* 1. Top Focused Platform Header (y = 0..27) */
+    /* 1. Top Interactive Console Switcher Header (y = 0..27) */
     njemu_ui_fill_rect(0, 0, GW_LCD_WIDTH, LIB_HDR_H - 2, main_c);
     njemu_ui_fill_rect(0, LIB_HDR_H - 2, GW_LCD_WIDTH, 2, sys_c);
-    njemu_ui_draw_icon16x12(8, 7, njemu_emu_icon_id(tab_eid), sys_c);
-    const char *fname = njemu_emu_full_name(tab_eid);
-    i18n_draw_text_line(30, 7, 150, fname, sel_fg_c, main_c, 1, curr_lang);
 
-    /* Tab count pill next to full name */
+    /* Fixed-width chamfered horizontal console switcher capsule (x = 4..162, w = 159 px) */
     {
+        const int sx = 4, sy = 3, sw = 159, sh = 20;
+        njemu_ui_draw_chamfer_pill(sx, sy, sw, sh, surface_c, border_c, sel_fg_c, NULL);
+        /* Flanking gold directional chevrons (flash crisp white on active slide direction) */
+        uint16_t l_arr = (x_off < 0) ? sel_fg_c : sel_c;
+        uint16_t r_arr = (x_off > 0) ? sel_fg_c : sel_c;
+        njemu_ui_draw_tri_left(sx + 5, sy + 9, 4, l_arr);
+        njemu_ui_draw_tri_right(sx + sw - 6, sy + 9, 4, r_arr);
+
+        /* Platform icon + full console name + fixed count pill */
+        njemu_ui_draw_icon16x12(sx + 14, sy + 4, njemu_emu_icon_id(tab_eid), sys_c);
+        const char *fname = njemu_emu_full_name(tab_eid);
+        i18n_draw_text_line((uint16_t)(sx + 33), (uint16_t)(sy + 4), 88,
+                            fname, sel_fg_c, surface_c, 1, curr_lang);
+
         int cnt = (tab && !tab->is_empty) ? tab->listbox.length : 0;
         char cbuf[12];
         snprintf(cbuf, sizeof(cbuf), "%d", cnt);
-        int fw = i18n_get_text_width(fname, curr_lang);
-        int px = 36 + fw;
-        if (px < 192) {
-            njemu_ui_draw_chamfer_pill(px, 6, 22, 14, bg_c, sys_c, sys_c, cbuf);
+        njemu_ui_draw_chamfer_pill(sx + sw - 36, sy + 3, 22, 14, bg_c, sys_c, sys_c, cbuf);
+    }
+
+    /* 6-Console Color-Coded Jewel Pagination Track (x = 169..213, safely left of Clock >= 220) */
+    {
+        int n_tabs = gui.tabcount;
+        if (n_tabs > 6) n_tabs = 6;
+        int gx = 169;
+        for (int i = 0; i < n_tabs; i++) {
+            tab_t *t = gui_get_tab(i);
+            bool is_cur = (t == tab);
+            uint16_t tc = njemu_emu_accent_color(chrono_tab_emu_id(t));
+            int gw = is_cur ? 10 : 4;
+            uint16_t gc = is_cur ? tc : get_darken_pixel_d(tc, main_c, 45);
+            njemu_ui_fill_rect(gx, 11, gw, 4, gc);
+            if (is_cur) {
+                njemu_ui_fill_rect(gx + 1, 10, gw - 2, 1, sel_fg_c);
+            }
+            gx += gw + 3;
         }
     }
+
     odroid_overlay_draw_clock_battery(GW_LCD_WIDTH - 5, 4);
 
     /* 2. Empty state (e.g. Favorites empty) */
     if (!tab || tab->is_empty || tab->listbox.length <= 0) {
-        njemu_ui_draw_card(32, 76, 256, 84, surface_c, border_c, true);
-        njemu_ui_draw_icon16x12(152, 88, is_fav_tab ? UI_ICON_FAV : njemu_emu_icon_id(tab_eid), sys_c);
+        njemu_ui_draw_card(28, 70, 264, 96, surface_c, border_c, true);
+        njemu_ui_draw_icon16x12(152, 82, is_fav_tab ? UI_ICON_FAV : njemu_emu_icon_id(tab_eid), sys_c);
         const char *m1 = is_fav_tab ? "No Favorite Cartridges Yet" : "No Games in This Slot";
-        const char *m2 = is_fav_tab ? "Press B on any game to add to Favorites" : "Press GAME to return to Home";
+        const char *m2 = is_fav_tab ? "Press SELECT on a game to add Favorites" : "Press B to return to Home";
+        const char *m3 = "Press LEFT / RIGHT to switch console";
         int w1 = i18n_get_text_width(m1, curr_lang);
         int w2 = i18n_get_text_width(m2, curr_lang);
-        i18n_draw_text_line((uint16_t)((GW_LCD_WIDTH - w1) / 2), 110, (uint16_t)(w1 + 4), m1, sel_fg_c, surface_c, 1, curr_lang);
-        i18n_draw_text_line((uint16_t)((GW_LCD_WIDTH - w2) / 2), 130, (uint16_t)(w2 + 4), m2, dis_c, surface_c, 1, curr_lang);
+        int w3 = i18n_get_text_width(m3, curr_lang);
+        i18n_draw_text_line((uint16_t)((GW_LCD_WIDTH - w1) / 2), 104, (uint16_t)(w1 + 4), m1, sel_fg_c, surface_c, 1, curr_lang);
+        i18n_draw_text_line((uint16_t)((GW_LCD_WIDTH - w2) / 2), 124, (uint16_t)(w2 + 4), m2, dis_c, surface_c, 1, curr_lang);
+        i18n_draw_text_line((uint16_t)((GW_LCD_WIDTH - w3) / 2), 144, (uint16_t)(w3 + 4), m3, sel_c, surface_c, 1, curr_lang);
     } else {
         /* Left Pane: Clean 9-Row Game List (x = 4..192, w = 188 px) */
         listbox_t *list = &tab->listbox;
@@ -987,17 +1068,27 @@ void chrono_draw_library_frame(tab_t *tab, int x_off)
             }
 
             /* Row 3: Quick action cue */
-            const char *cta = has_sv ? "A:Resume  B:Opt" : "A:Play    B:Opt";
+            const char *cta = has_sv ? "A:Resume SEL:Opt" : "A:Play   SEL:Opt";
             i18n_draw_text_line(204, (uint16_t)(iy + 33), 106, cta, sel_c, surface_c, 1, curr_lang);
         }
     }
 
-    /* 3. Bottom Action Bar (y = 218..239) */
+    /* 3. Bottom Hardware Keycap Action Bar (y = 218..239) */
     njemu_ui_fill_rect(0, GW_LCD_HEIGHT - LIB_FTR_H, GW_LCD_WIDTH, LIB_FTR_H, main_c);
     njemu_ui_fill_rect(0, GW_LCD_HEIGHT - LIB_FTR_H, GW_LCD_WIDTH, 1, border_c);
-    i18n_draw_text_line(6, GW_LCD_HEIGHT - LIB_FTR_H + 5, 256,
-                        "A:Play  B:Details  L/R:Sys  G:Home  T:Watch",
-                        text_c, main_c, 1, curr_lang);
+    {
+        int fx = 4;
+        const int fy = GW_LCD_HEIGHT - LIB_FTR_H + 4;
+        const int fgap = 4;
+        bool has_items = (tab && !tab->is_empty && tab->listbox.length > 0);
+        fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Console", true, main_c) + fgap;
+        if (has_items) {
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "Play", true, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "SEL", "Opt", false, main_c) + fgap;
+        }
+        fx = njemu_ui_draw_footer_key_hint(fx, fy, "B", "Home", false, main_c) + fgap;
+        (void)njemu_ui_draw_footer_key_hint(fx, fy, "T", "Watch", false, main_c);
+    }
     if (tab && !tab->is_empty && tab->listbox.length > 0) {
         char pos[24];
         snprintf(pos, sizeof(pos), "%d/%d", tab->listbox.cursor + 1, tab->listbox.length);
@@ -1079,7 +1170,8 @@ void chrono_draw_control_hub_frame(int cat_idx, int row_idx, const chrono_hw_inf
     njemu_ui_draw_card(px, py, pw, ph, surface_c, border_c, true);
     njemu_ui_fill_rect(px + 1, py + 1, pw - 2, 20, main_c);
     njemu_ui_fill_rect(px + 1, py + 21, pw - 2, 1, border_c);
-    i18n_draw_text_line(px + 8, py + 5, pw - 16, cat_titles[cat_idx], sel_c, main_c, 1, curr_lang);
+    njemu_ui_fill_rect(px + 7, py + 6, 3, 9, sel_c);
+    i18n_draw_text_line(px + 14, py + 5, pw - 22, cat_titles[cat_idx], sel_c, main_c, 1, curr_lang);
 
     int y = py + 26;
     const int row_h = 20;
@@ -1260,7 +1352,7 @@ void chrono_draw_control_hub_frame(int cat_idx, int row_idx, const chrono_hw_inf
             }
             njemu_ui_draw_border(sx, ty + 1, 26, 10, is_sel ? sel_c : border_c);
         } else if (val[0]) {
-            njemu_ui_draw_text_r(px + pw - 9, ty, val, vcol, rbg, true);
+            njemu_ui_draw_val_r(px + pw - 9, ty, val, vcol, is_sel ? sel_c : dis_c, rbg);
         }
     }
 
@@ -1272,12 +1364,19 @@ void chrono_draw_control_hub_frame(int cat_idx, int row_idx, const chrono_hw_inf
         i18n_draw_text_line(px + 10, (uint16_t)(py + ph - 16), pw - 20, ver, dis_c, surface_c, 1, curr_lang);
     }
 
-    /* 4. Bottom Hint Bar (y = 218..239) */
+    /* 4. Unified 22px Hardware Keycap Hint Bar (y = 218..239) */
     njemu_ui_fill_rect(0, 218, GW_LCD_WIDTH, 22, main_c);
     njemu_ui_fill_rect(0, 218, GW_LCD_WIDTH, 1, border_c);
-    i18n_draw_text_line(6, 223, 308,
-                        "SEL/STA:Tab   U/D:Row   L/R:Adj   T:Watch   B/P:Back",
-                        text_c, main_c, 1, curr_lang);
+    {
+        int fx = 6;
+        const int fy = 222;
+        const int fgap = 7;
+        fx = njemu_ui_draw_footer_key_hint(fx, fy, "SEL", "Tab", true, main_c) + fgap;
+        fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_UD, "Row", false, main_c) + fgap;
+        fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Adj", true, main_c) + fgap;
+        fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Watch", false, main_c) + fgap;
+        (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Back", false, main_c);
+    }
 }
 
 static void show_hw_debug_dialog(void_callback_t bg_repaint)
@@ -1791,39 +1890,37 @@ void chrono_os_loop(void)
                     gui_scroll_list(tab, LINE_UP);
                 } else if (k == GW_BTN_DOWN) {
                     gui_scroll_list(tab, LINE_DOWN);
-                } else if (k == GW_BTN_LEFT || k == GW_BTN_SELECT) {
+                } else if (k == GW_BTN_LEFT) {
                     gui.selected = (gui.selected + gui.tabcount - 1) % gui.tabcount;
                     tab = gui_set_current_tab(gui.selected);
                     if (!tab->initialized) gui_init_tab(tab);
                     s_home_dock = gui.selected;
                     chrono_animate_library_slide(-1);
-                } else if (k == GW_BTN_RIGHT || k == GW_BTN_START) {
+                } else if (k == GW_BTN_RIGHT) {
                     gui.selected = (gui.selected + 1) % gui.tabcount;
                     tab = gui_set_current_tab(gui.selected);
                     if (!tab->initialized) gui_init_tab(tab);
                     s_home_dock = gui.selected;
                     chrono_animate_library_slide(1);
-                } else if (k == GW_BTN_GAME) {
-                    /* Native GAME button returns cleanly to Home Launcher */
+                } else if (k == GW_BTN_B || k == GW_BTN_GAME) {
+                    /* B / GAME returns cleanly to Home Launcher */
                     s_home_dock = gui.selected;
                     s_recent_n = emulator_get_recent_files(s_recent, 3);
                     s_cur_view = CHRONO_VIEW_HOME;
                     njemu_input_init(&in, true);
-                } else if (k == GW_BTN_A) {
+                } else if (k == GW_BTN_A || k == GW_BTN_START) {
                     listbox_item_t *item = gui_get_selected_item(tab);
                     retro_emulator_file_t *file = item ? (retro_emulator_file_t *)item->arg : NULL;
                     if (file) {
                         chrono_instant_launch(file);
                     }
                     njemu_input_init(&in, true);
-                } else if (k == GW_BTN_B) {
+                } else if (k == GW_BTN_SELECT) {
                     listbox_item_t *item = gui_get_selected_item(tab);
                     retro_emulator_file_t *file = item ? (retro_emulator_file_t *)item->arg : NULL;
                     if (file) {
                         chrono_show_cartridge_drawer(file);
                         s_recent_n = emulator_get_recent_files(s_recent, 3);
-                    } else {
-                        s_cur_view = CHRONO_VIEW_HOME;
                     }
                     njemu_input_init(&in, true);
                 }

@@ -533,8 +533,10 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
         max_height += i_height[i];
     };
 
+    const int footer_h = 20; /* 1px divider + 19px unified keycap footer strip */
     box_width = max_width + box_padding * 2 + line_padding * 2 ;
-    box_height = max_height + (header ? row_height + 8 : 0) + box_padding * 2;
+    if (box_width < 136) box_width = 136;
+    box_height = max_height + (header ? row_height + 8 : 0) + box_padding * 2 + footer_h;
 
     had_extent = box_height > (ODROID_SCREEN_HEIGHT - 10);
 
@@ -550,7 +552,7 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
         start_index = sel;
         if (start_index < 0)
             start_index = 0;
-        int max_bh = ODROID_SCREEN_HEIGHT - 20 - (header ? row_height + 8 : 0) - box_padding * 2;
+        int max_bh = ODROID_SCREEN_HEIGHT - 20 - (header ? row_height + 8 : 0) - box_padding * 2 - footer_h;
         max_bh -= i_height[start_index];
         box_height += i_height[start_index];
         while ((max_bh > 0) && (start_index > 0))
@@ -565,7 +567,7 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
             }
         };
 
-        box_height = (header ? row_height + 8 : 0) + box_padding * 2;
+        box_height = (header ? row_height + 8 : 0) + box_padding * 2 + footer_h;
         max_bh = ODROID_SCREEN_HEIGHT - 20;
         //max height;
         for (int i = start_index; i < options_count; i ++)
@@ -579,9 +581,9 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
         had_prior = start_index > 0;
         had_next = end_index < (options_count - 1);
         if (had_prior)
-            box_height += 5;
+            box_height += 7;
         if (had_next)
-            box_height += 5;
+            box_height += 7;
         box_y = (ODROID_SCREEN_HEIGHT - box_height) / 2;
     };
 
@@ -604,11 +606,9 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
 
     if (had_prior)
     {
-        odroid_overlay_draw_fill_rect(x, y, inner_width, 5, box_color);
-        odroid_overlay_draw_fill_rect(x + 16, y + 2, inner_width - 32, 1, curr_colors->border_c);
-        odroid_overlay_draw_fill_rect(x + 10, y + 3, inner_width - 20, 1, curr_colors->sel_c);
-        odroid_overlay_draw_fill_rect(x + 6, y + 4, inner_width - 12, 1, curr_colors->border_c);
-        y += 5;
+        odroid_overlay_draw_fill_rect(x, y, inner_width, 7, box_color);
+        njemu_ui_draw_tri_up(box_x + box_width / 2, y + 1, 4, curr_colors->sel_c);
+        y += 7;
     }
 
     for (int i = start_index; i <= end_index; i++)
@@ -711,11 +711,49 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
         y += i_height[i];
     };
     if (had_next) {
-        odroid_overlay_draw_fill_rect(x, y, inner_width, 5, box_color);
-        odroid_overlay_draw_fill_rect(x + 6, y + 1, inner_width - 12, 1, curr_colors->border_c);
-        odroid_overlay_draw_fill_rect(x + 10, y + 2, inner_width - 20, 1, curr_colors->sel_c);
-        odroid_overlay_draw_fill_rect(x + 16, y + 3, inner_width - 32, 1, curr_colors->border_c);
-        y += 5;
+        odroid_overlay_draw_fill_rect(x, y, inner_width, 7, box_color);
+        njemu_ui_draw_tri_down(box_x + box_width / 2, y + 2, 4, curr_colors->sel_c);
+        y += 7;
+    }
+
+    /* Unified CHRONO Modal Hardware Keycap Footer Strip */
+    {
+        int fy_bar = box_y + box_height - footer_h;
+        odroid_overlay_draw_fill_rect(box_x, fy_bar, box_width, 1, box_border_color);
+        odroid_overlay_draw_fill_rect(box_x, fy_bar + 1, box_width, footer_h - 2, curr_colors->main_c);
+        odroid_overlay_draw_fill_rect(box_x + 1, fy_bar + footer_h - 1, box_width - 2, 1, curr_colors->main_c);
+
+        bool has_sel = false;
+        for (int i = 0; i < options_count; i++) {
+            if (options[i].enabled >= 1) { has_sel = true; break; }
+        }
+        bool scrollable = (had_prior || had_next);
+        int fy = fy_bar + 3;
+        const int gap = 10;
+
+        if (has_sel) {
+            int w_ok   = njemu_ui_measure_footer_key_hint("A", "OK");
+            int w_back = njemu_ui_measure_footer_key_hint("B", "Back");
+            int w_scr  = scrollable ? (njemu_ui_measure_footer_dir_hint(UI_KEY_UD, "Scroll") + gap) : 0;
+            bool show_scr = scrollable && (w_scr + w_ok + gap + w_back <= box_width - 12);
+            int tot_w = (show_scr ? w_scr : 0) + w_ok + gap + w_back;
+            int fx = box_x + (box_width - tot_w) / 2;
+            if (show_scr) {
+                fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_UD, "Scroll", false, curr_colors->main_c) + gap;
+            }
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "OK", true, curr_colors->main_c) + gap;
+            (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Back", false, curr_colors->main_c);
+        } else {
+            int w_cls = njemu_ui_measure_footer_key_hint("B", "Close");
+            int w_scr = scrollable ? (njemu_ui_measure_footer_dir_hint(UI_KEY_UD, "Scroll") + gap) : 0;
+            bool show_scr = scrollable && (w_scr + w_cls <= box_width - 12);
+            int tot_w = (show_scr ? w_scr : 0) + w_cls;
+            int fx = box_x + (box_width - tot_w) / 2;
+            if (show_scr) {
+                fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_UD, "Scroll", false, curr_colors->main_c) + gap;
+            }
+            (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Close", true, curr_colors->main_c);
+        }
     }
 
     rg_free(i_left);

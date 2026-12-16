@@ -2,7 +2,7 @@
 
 > **Last Updated**: 2026-12-16  
 > **Primary Repository**: `/home/star/work/game_watch/game-and-watch-retro-go` (also mirrored at workspace root `/home/star/work/game_watch/handoff.md`)  
-> **Git Branch**: `zelda-fc-cps1` | **Status**: CHRONO OS real-hardware polish & HardFault fix flashed, verified, committed & pushed  
+> **Git Branch**: `zelda-fc-cps1` | **Status**: SNES Mode 1 priority fix + unified CHRONO OS horology UI/UX & Library controls flashed, verified, committed & pushed  
 > **Hardware**: Nintendo Game & Watch: The Legend of Zelda (`STM32H7B0VBT6` Cortex-M7 @ 280 MHz, **upgraded 64 MB Macronix `MX25U51245GZ4I00` OSPI Flash**)  
 > **Active Emulators (5 Systems, 33 Games)**: **NES** · **Capcom CPS-1** · **SNK Neo Geo MVS** · **Super NES** · **Sega Genesis**  
 > **OS Shell**: **CHRONO OS** — 100% original handheld OS (custom horology hourglass logo, Home Launcher, Split Physical Cartridge Library, Dual-Pane Control Hub, Two-Column In-Game Action Deck, Watch Mode, Visual Zelda G&W Keymap, Bottom-Center Capsule Toasts).
@@ -18,11 +18,18 @@ The tip of `zelda-fc-cps1` inside `/home/star/work/game_watch/game-and-watch-ret
   - **Accurate Zelda Game & Watch Keymap + HardFault Fix (`rg_ui_njemu.c`, `rg_ui_njemu.h`, `chrono_os.c`)**: Rebuilt the handheld diagram to match the real Zelda G&W faceplate (`B`/`A` circular red parallel buttons at bottom-right, `SELECT`/`START` horizontal capsule directly above `B`/`A`, `GAME`/`TIME`/`PAUSE` vertical inner-right stack, `POWER` side button nub on upper-right edge, `G&W` top-left emblem, `D-PAD` lower-left, zero-crossing leaders). Fixed HardFault when opening `Controller Keymap` from the Game List drawer by guarding `*_fe_*()` overlay calls (`0x2404bxxx`) behind `overlay_live` (`ACTIVE_FILE != NULL && emu_id matches`) and reading persisted per-ROM settings safely from Bank 2 `odroid_settings_rom_get()`.
   - **Quick Deck & Native 1.0x Lock (`rg_ui_njemu.c`, `common.c`, `common.h`)**: Completely removed game speed adjustment (Quick Deck row, `PAUSE+TIME` macro, toast, legend hints) so all 5 emulators run strictly at rock-solid native **1.0x** sync (with clean integrator reset on Pause Menu resume). Expanded `QUICK DECK` (`178 px`) to display full `"Brightness"` and `"Volume"` labels with right-aligned bars (`rx + 81`), and aligned all 6 `QUICK DECK` rows 1:1 horizontally with the left `ACTIONS` card.
   - **UI Consistency & Navigation (`chrono_os.c`, `scripts/update_githash.sh`)**: Unified the `Continue Playing` 52×62 CPS-1 mini cartridge frame (removed bottom protruding fingers that collided with `"CPS1"`), kept the Cartridge Detail Drawer open when returning via `B` from `Cheats` / `Keymap` / `Cartridge Info` (preserving cursor and refreshing counts/status live), replaced UTF-8 `•` in the `SYSTEM` footer with ASCII `|` (fixing CP1252 garbled glyphs), and removed the legacy `"Rabbit (...)"` prefix from `GIT_HASH`.
+- **2026-12-16 Pass 2 — SNES Mode 1 Foreground Occlusion Fix & Unified CHRONO OS Horology UI/UX**:
+  - **SNES Mode 1 Foreground Priority Fix (`snes_core/snes_ppu.c`)**: Aligned Mode 1 layer priority tables (normal path + `fused_sub_id` + `fused_m1_bg3_main`) 1:1 with `bsnes` (`bg3_hi=0`: `BG1={6,9}, BG2={5,8}, BG3={1,3}, OBJ={2,4,7,10}`; `bg3_hi=1`: `BG1={5,8}, BG2={4,7}, BG3={1,10}, OBJ={2,3,6,9}`). Fixes *Final Fight 3* (and all Mode 1 SNES games) where sprites walked over foreground BG obstacles (e.g., Stage 1 chain-link fence). Verified via host *Final Fight 3* pixel diff + 100% pass on `make -C linux -f Makefile.snes test`.
+  - **Unified Horology Directional Affordance & Hardware Keycap Language (`rg_ui_njemu.h`, `rg_ui_njemu.c`, `chrono_os.c`, `odroid_overlay.c`)**:
+    - Exported shared 0-ExtFlash procedural primitives (`njemu_ui_draw_tri_*`, `njemu_ui_draw_dir_keycap`, `njemu_ui_draw_footer_*_hint`, `njemu_ui_draw_val_r`) across the entire OS.
+    - **Home Launcher**: Fixed `▌ CONTINUE PLAYING` / `▌ CONSOLES` headers (zero horizontal jump), procedural `◀ ▪ ▬ ▪ ▶` recent carousel, `◀ CONSOLE (n) ▶` dock readout, and context-aware hardware keycap bar (`[▼] Consoles` / `[▲] Recent`).
+    - **Split Cartridge Library**: Fixed-width chamfered top console switcher capsule `[ ◀ [icon] CONSOLE [cnt] ▶ ]` (flashes white on active slide direction) + 6-console color-coded jewel pagination track safely clear of the top-right Clock+Battery even at `"100%"` in Bold Font 1; intuitive Nintendo button mapping (`A`/`START` = Start/Resume, `SELECT` = Options Drawer, `B`/`GAME` = Return to Home, `LEFT`/`RIGHT` = Switch Console).
+    - **OS-Wide Menu Unification**: Standardized In-Game Action Deck, all In-Game Sub-Sheets (`Input & Turbo`, `Core & Video`, `CPS-1 DIP`, `Live Cheats`), Control Hub, Keymap (`[B] Close`), Watch Mode (`[B] Return  [PWR] Sleep`), and generic Modal Dialogs (`odroid_overlay_draw_dialog` scroll triangles + centered `[A] OK [B] Back` / `[B] Close` footer) to the identical 22 px keycap bar & procedural `◀ val ▶` / `▶` triangle grammar.
 - **Verification Status**:
   - ✅ Committed & pushed on `origin/zelda-fc-cps1` (clean working tree, `fceumm-go` submodule 100% clean).
   - ✅ Compiles cleanly with **0 warnings** using system `/usr/bin/arm-none-eabi-gcc` (14.1.0) for 64 MB Dual-Boot Bank 2.
-  - ✅ `make check-binary` passes: `[ OK ] SP=0x20020000 Reset=0x0811d1c5 intflash=151064/262144 extflash=60929840/62914560`.
-  - ✅ All **7 host regression test suites** (`make test`) + launcher keymap overlay-trap test pass 100%.
+  - ✅ `make check-binary` passes: `[ OK ] SP=0x20020000 Reset=0x0811e0bd intflash=154696/262144 extflash=60930088/62914560`.
+  - ✅ Host `Makefile.snes` regression suite + 1:1 PNG UI previews (Font 0 & Bold Font 1) verified with zero collisions and 0 non-ASCII characters.
   - ✅ **Flashed & zero-diff verified (`0it`)** on the physical Zelda Game & Watch!
 
 ### Immediate Next Actions When Resuming
@@ -69,7 +76,7 @@ All CHRONO OS code & procedural art lives in **Bank 2 IntFlash** (`0 bytes` adde
 - **`GAME`**: On Home = launch active Hero game / enter selected Console; in Library / Watch / Control Hub = return cleanly to **Home Launcher**.
 - **`TIME`**: Anywhere in OS = **1-tap toggle CHRONO Watch Mode**; inside In-Game Action Deck = open **Visual Zelda G&W Keymap**.
 - **`PAUSE/SET`**: Anywhere in OS = **1-tap toggle Dual-Pane Control Hub** (fixes the previous UX flaw where `PAUSE/SET` accidentally relaunched an exited game!); in-game tap = **Two-Column Action Deck**; in-game hold >220 ms = isolated shortcut combos (`+A/B` Save/Load, `+U/D` Brightness, `+L/R` Volume, `+T` Speed, `+SEL/STA` Turbo, `+PWR` Sleep No Save).
-- **`A` / `B`**: In Library & Hero = `A` launches immediately (auto-resuming saved state if present), `B` opens the **Cartridge Detail Drawer** (New Game, Cheats, Favorite, Delete State, Keymap, Info).
+- **`A` / `START` / `SELECT` / `B`**: On Home = `A` launches/opens immediately, `B` opens Cartridge Detail Drawer on Hero; in **Library** = `A` or `START` launches/resumes immediately, `SELECT` opens the **Cartridge Detail Drawer** (New Game, Cheats, Favorite, Delete State, Keymap, Info), `B` (or `GAME`) returns cleanly to Home, and `LEFT`/`RIGHT` switches consoles.
 
 ---
 
@@ -103,12 +110,12 @@ All CHRONO OS code & procedural art lives in **Bank 2 IntFlash** (`0 bytes` adde
 
 | Region | Used | Capacity | Free | Notes |
 | :--- | ---: | ---: | ---: | :--- |
-| **`flash` (Bank 2 IntFlash)** | **`151,064 B`** | `262,144 B` | **`111,080 B`** | Includes entire CHRONO OS (all logos, cartridges, Home, Library, Control Hub, Action Deck, Watch, Keymap) |
-| **`extflash` (OSPI @ +4 MB)** | **`60,929,840 B`** | `61,026,304 B` | **`96,464 B`** | Keep all UI assets in Bank 2 IntFlash! |
+| **`flash` (Bank 2 IntFlash)** | **`154,696 B`** | `262,144 B` | **`107,448 B`** | Includes entire CHRONO OS (all logos, cartridges, Home, Library, Control Hub, Action Deck, Watch, Keymap, shared keycaps) |
+| **`extflash` (OSPI @ +4 MB)** | **`60,930,088 B`** | `61,026,304 B` | **`96,216 B`** | Keep all UI assets in Bank 2 IntFlash! |
 | **`saveflash`** | `1,884,160 B` | `1,884,160 B` | `0 B` | Unified per-game savestate slots |
 | **`dtcram` (0-wait DTCM)** | **`91,856 B`** | `131,072 B` | **`39,216 B`** | Shared with `dtcm_gen` (`23,296 / 40,960 B`) |
 | **`ram_uc` (LTDC FB x2)** | `307,200 B` | `307,200 B` | `0 B` | Two 320×240 RGB565 framebuffers |
-| **`itcm_nes` / `cps1` / `mvs` / `snes` / `gen`** | `46,288` / `63,976` / `63,480` / `64,952` / `62,600 B` | `65,536 B` | `19.2K` / `1.5K` / `2.0K` / `584 B` / `2.9K` | Mutually exclusive overlays loaded into ITCM on game launch (`itcm_snes` has only 584 B free — watch carefully!) |
+| **`itcm_nes` / `cps1` / `mvs` / `snes` / `gen`** | `46,288` / `63,976` / `63,480` / `65,072` / `62,600 B` | `65,536 B` | `19.2K` / `1.5K` / `2.0K` / `464 B` / `2.9K` | Mutually exclusive overlays loaded into ITCM on game launch (`itcm_snes` has only 464 B free — watch carefully!) |
 | **`ram_emu_*` (AXI SRAM)** | NES `100K` · CPS1 `355K` · MVS `188K` · SNES `674K` · GEN `635K` | `741,376 B` | `640K` · `385K` · `553K` · `67K` · `106K` | Mutually exclusive overlays loaded on game launch |
 | **`ahbram` / `sram4`** | `88,320 B` / `32,768 B` | `131,072 B` / `32,768 B` | `42,752 B` / `0 B` | SAI audio DMA + scratch |
 

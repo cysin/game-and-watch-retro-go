@@ -1974,31 +1974,40 @@ SNES_ITCM void snes_ppu_render_scanline(uint16_t y)
             break;
         }
         case 1: {
+            /* Hardware-exact S-PPU Mode 1 priorities (verified 1:1 against bsnes):
+             *   bg3_hi=0: BG3_0(1)<OBJ0(2)<BG3_1(3)<OBJ1(4)<BG2_0(5)<BG1_0(6)<OBJ2(7)<BG2_1(8)<BG1_1(9)<OBJ3(10)
+             *   bg3_hi=1: BG3_0(1)<OBJ0(2)<OBJ1(3)<BG2_0(4)<BG1_0(5)<OBJ2(6)<BG2_1(7)<BG1_1(8)<OBJ3(9)<BG3_1(10) */
+            static const uint8_t m1_obj_p[2][4] = {
+                { 2, 4, 7, 10 }, /* bg3_hi == 0 */
+                { 2, 3, 6,  9 }, /* bg3_hi == 1 */
+            };
+            uint8_t hi = bg3_hi ? 1u : 0u;
             if (fused_sub_id >= 0) {
-                /* Fused single-buffer SMW Mode 1: subscreen BG at prio 1/2, main layers at prio +2 (3..14).
-                 * Since BG1 main min prio (7) > subscreen max prio (2), BG1 ALSO gets the 0-read virgin path! */
-                static const uint8_t obj_p_f[4] = { 5, 8, 11, 13 };
+                /* Fused single-buffer SMW Mode 1: subscreen BG at prio 1/2, main layers at prio +2 (3..12).
+                 * Since BG1 main min prio (7/8) > subscreen max prio (2), BG1 ALSO gets the 0-read virgin path! */
+                static const uint8_t m1_obj_pf[2][4] = {
+                    { 4, 6, 9, 12 }, /* bg3_hi == 0 */
+                    { 4, 5, 8, 11 }, /* bg3_hi == 1 */
+                };
                 render_bg_fast_single(&g_ppu.bg[fused_sub_id], fused_sub_id, line,
                                       (fused_sub_id == 2) ? 2u : 4u, 1u, 2u,
                                       0u, 256u, g_line.above, &above_virgin, g_ppu.cgram565, 0u);
                 bool bg1_virgin = true;
-                render_bg_layer(0, line, 4, 7, 10, false, false, false, &bg1_virgin, &below_virgin, g_ppu.cgram565, true);
+                render_bg_layer(0, line, 4, (uint8_t)(8u - hi), (uint8_t)(11u - hi), false, false, false, &bg1_virgin, &below_virgin, g_ppu.cgram565, true);
                 if (!bg1_virgin) above_virgin = false;
-                render_bg_layer(1, line, 4, 6,  9, false, false, false, &above_virgin, &below_virgin, g_ppu.cgram565, true);
-                render_bg_layer(2, line, 2, 3, bg3_hi ? 14 : 4, false, false, false, &above_virgin, &below_virgin, g_ppu.cgram565, true);
-                render_sprites(line, obj_p_f, false, g_ppu.cgram565, true, true, false);
+                render_bg_layer(1, line, 4, (uint8_t)(7u - hi), (uint8_t)(10u - hi), false, false, false, &above_virgin, &below_virgin, g_ppu.cgram565, true);
+                render_bg_layer(2, line, 2, 3u, bg3_hi ? 12u : 5u, false, false, false, &above_virgin, &below_virgin, g_ppu.cgram565, true);
+                render_sprites(line, m1_obj_pf[hi], false, g_ppu.cgram565, true, true, false);
             } else if (fused_m1_bg3_main) {
-                /* Fused SMW Overworld Map: subscreen BG1/BG2/BG3/OBJ at prio 1..12, main BG3 at 13/14! */
-                static const uint8_t obj_p[4] = { 3, 6, 9, 11 };
-                if (g_ppu.ts & 1u) render_bg_fast_4bpp(&g_ppu.bg[0], line, PPU_TAG_STORE(5, SRC_BG1), PPU_TAG_STORE(8, SRC_BG1), 0u, 256u, g_line.above, &above_virgin, g_ppu.cgram565);
-                if (g_ppu.ts & 2u) render_bg_fast_4bpp(&g_ppu.bg[1], line, PPU_TAG_STORE(4, SRC_BG2), PPU_TAG_STORE(7, SRC_BG2), 0u, 256u, g_line.above, &above_virgin, g_ppu.cgram565);
-                if (g_ppu.ts & 4u) render_bg_fast_2bpp(&g_ppu.bg[2], 2, line, PPU_TAG_STORE(1, SRC_BG3), PPU_TAG_STORE(bg3_hi ? 12 : 2, SRC_BG3), 0u, 256u, g_line.above, &above_virgin, g_ppu.cgram565);
-                if (g_ppu.ts & 0x10u) render_sprites(line, obj_p, false, g_ppu.cgram565, true, true, true);
+                /* Fused SMW Overworld Map: subscreen BG1/BG2/BG3/OBJ at prio 1..10, main BG3 at 13/14! */
+                if (g_ppu.ts & 1u) render_bg_fast_4bpp(&g_ppu.bg[0], line, PPU_TAG_STORE(6u - hi, SRC_BG1), PPU_TAG_STORE(9u - hi, SRC_BG1), 0u, 256u, g_line.above, &above_virgin, g_ppu.cgram565);
+                if (g_ppu.ts & 2u) render_bg_fast_4bpp(&g_ppu.bg[1], line, PPU_TAG_STORE(5u - hi, SRC_BG2), PPU_TAG_STORE(8u - hi, SRC_BG2), 0u, 256u, g_line.above, &above_virgin, g_ppu.cgram565);
+                if (g_ppu.ts & 4u) render_bg_fast_2bpp(&g_ppu.bg[2], 2, line, PPU_TAG_STORE(1u, SRC_BG3), PPU_TAG_STORE(bg3_hi ? 10u : 3u, SRC_BG3), 0u, 256u, g_line.above, &above_virgin, g_ppu.cgram565);
+                if (g_ppu.ts & 0x10u) render_sprites(line, m1_obj_p[hi], false, g_ppu.cgram565, true, true, true);
                 bool bg3_virgin = true;
-                render_bg_layer(2, line, 2, 13, 14, false, false, false, &bg3_virgin, &below_virgin, g_ppu.cgram565, true);
+                render_bg_layer(2, line, 2, 13u, 14u, false, false, false, &bg3_virgin, &below_virgin, g_ppu.cgram565, true);
             } else {
-                static const uint8_t obj_p[4] = { 3, 6, 9, 11 };
-                render_bg_layer(0, line, 4, 5, 8, false, false, need_sub && !defer_bg1_math,
+                render_bg_layer(0, line, 4, (uint8_t)(6u - hi), (uint8_t)(9u - hi), false, false, need_sub && !defer_bg1_math,
                                 &above_virgin, &below_virgin, pal_tbl, (exempt_565 & 1u) != 0u);
                 if (defer_bg1_math) {
                     if (above_virgin) {
@@ -2013,9 +2022,9 @@ SNES_ITCM void snes_ppu_render_scanline(uint16_t y)
                         }
                     }
                 }
-                render_bg_layer(1, line, 4, 4, 7, false, false, need_sub, &above_virgin, &below_virgin, pal_tbl, (exempt_565 & 2u) != 0u);
-                render_bg_layer(2, line, 2, 1, bg3_hi ? 12 : 2, false, false, need_sub, &above_virgin, &below_virgin, pal_tbl, (exempt_565 & 4u) != 0u);
-                render_sprites(line, obj_p, need_sub, pal_tbl, spr_all_565, spr_nomath_565, false);
+                render_bg_layer(1, line, 4, (uint8_t)(5u - hi), (uint8_t)(8u - hi), false, false, need_sub, &above_virgin, &below_virgin, pal_tbl, (exempt_565 & 2u) != 0u);
+                render_bg_layer(2, line, 2, 1u, bg3_hi ? 10u : 3u, false, false, need_sub, &above_virgin, &below_virgin, pal_tbl, (exempt_565 & 4u) != 0u);
+                render_sprites(line, m1_obj_p[hi], need_sub, pal_tbl, spr_all_565, spr_nomath_565, false);
             }
             break;
         }

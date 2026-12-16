@@ -63,6 +63,31 @@ void njemu_ui_draw_pill(int x, int y, int w, int h, uint16_t bg, uint16_t border
 void njemu_ui_draw_icon16x12(int x, int y, ui_icon_id_t icon, uint16_t color);
 void njemu_ui_draw_7seg_digit(int x, int y, int w, int h, int digit, uint16_t on_c, uint16_t off_c);
 
+/* Unified CHRONO Horology Directional Triangles & Hardware Micro-Keycaps (0 bytes ExtFlash) */
+typedef enum {
+    UI_KEY_UP = 0,
+    UI_KEY_DOWN,
+    UI_KEY_UD,
+    UI_KEY_LR,
+    UI_KEY_LEFT,
+    UI_KEY_RIGHT,
+} ui_dir_key_t;
+
+void njemu_ui_draw_tri_up(int cx, int y_top, int h, uint16_t color);
+void njemu_ui_draw_tri_down(int cx, int y_top, int h, uint16_t color);
+void njemu_ui_draw_tri_left(int x_tip, int cy, int w, uint16_t color);
+void njemu_ui_draw_tri_right(int x_tip, int cy, int w, uint16_t color);
+int  njemu_ui_draw_dir_keycap(int x, int y, ui_dir_key_t dir,
+                              uint16_t bg, uint16_t border, uint16_t fg);
+int  njemu_ui_measure_footer_dir_hint(ui_dir_key_t dir, const char *label);
+int  njemu_ui_measure_footer_key_hint(const char *key, const char *label);
+int  njemu_ui_draw_footer_dir_hint(int x, int y, ui_dir_key_t dir,
+                                   const char *label, bool accent, uint16_t bar_bg);
+int  njemu_ui_draw_footer_key_hint(int x, int y, const char *key,
+                                   const char *label, bool accent, uint16_t bar_bg);
+void njemu_ui_draw_val_r(int x_right, int y, const char *val,
+                         uint16_t fg, uint16_t arr_c, uint16_t bg);
+
 /* Platform identity helpers (signature accents, icons, full display labels) */
 uint16_t     njemu_emu_accent_color(emu_id_t emu_id);
 ui_icon_id_t njemu_emu_icon_id(emu_id_t emu_id);
