@@ -20,6 +20,7 @@
 #include "main_gen.h"
 #include "rg_rtc.h"
 #include "rg_ui_njemu.h"
+#include "common.h"
 
 #define MAX_EMULATORS 5
 static retro_emulator_t emulators[MAX_EMULATORS];
@@ -602,6 +603,7 @@ bool emulator_show_file_options(retro_emulator_file_t *file)
 void emulator_start(retro_emulator_file_t *file, bool load_state, bool start_paused, uint8_t save_slot)
 {
     printf("Retro-Go: Starting game: %s\n", file->name);
+    common_emu_input_reset_for_launch();
     rom_manager_set_active_file(file);
     odroid_settings_rom_note_played(file->id);
     odroid_settings_commit();

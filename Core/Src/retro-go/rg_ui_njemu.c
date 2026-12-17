@@ -282,15 +282,15 @@ int njemu_ui_measure_footer_key_hint(const char *key, const char *label)
 int njemu_ui_draw_footer_dir_hint(int x, int y, ui_dir_key_t dir,
                                   const char *label, bool accent, uint16_t bar_bg)
 {
+    (void)accent;
     uint16_t kbg = curr_colors->surface_c;
-    uint16_t kbd = accent ? curr_colors->sel_c : curr_colors->border_c;
-    uint16_t kfg = accent ? curr_colors->sel_c : curr_colors->text_c;
+    uint16_t kbd = curr_colors->border_c;
+    uint16_t kfg = curr_colors->sel_c;
     int kw = njemu_ui_draw_dir_keycap(x, y, dir, kbg, kbd, kfg);
     if (label && label[0]) {
         int lw = i18n_get_text_width(label, curr_lang);
         i18n_draw_text_line((uint16_t)(x + kw + 3), (uint16_t)(y + 1), (uint16_t)(lw + 2),
-                            label, accent ? curr_colors->sel_fg_c : curr_colors->text_c,
-                            bar_bg, 1, curr_lang);
+                            label, curr_colors->text_c, bar_bg, 1, curr_lang);
         return x + kw + 3 + lw;
     }
     return x + kw;
@@ -299,10 +299,11 @@ int njemu_ui_draw_footer_dir_hint(int x, int y, ui_dir_key_t dir,
 int njemu_ui_draw_footer_key_hint(int x, int y, const char *key,
                                   const char *label, bool accent, uint16_t bar_bg)
 {
+    (void)accent;
     int kw = text_keycap_width(key);
     uint16_t kbg = curr_colors->surface_c;
-    uint16_t kbd = accent ? curr_colors->sel_c : curr_colors->border_c;
-    uint16_t kfg = accent ? curr_colors->sel_c : curr_colors->sel_fg_c;
+    uint16_t kbd = curr_colors->border_c;
+    uint16_t kfg = curr_colors->sel_c;
     njemu_ui_draw_chamfer_pill(x, y, kw, 14, kbg, kbd, kfg, key);
     if (label && label[0]) {
         int lw = i18n_get_text_width(label, curr_lang);
@@ -1530,7 +1531,7 @@ void njemu_draw_action_deck_frame(emu_id_t emu_id, int col, int row, bool has_sa
             fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Keymap", false, main_c) + fgap;
             (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Play", false, main_c);
         } else if (row <= 1) {
-            fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Adj", true, main_c) + fgap;
+            fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Adjust", true, main_c) + fgap;
             fx = njemu_ui_draw_footer_key_hint(fx, fy, "SEL", "Col", false, main_c) + fgap;
             fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Keymap", false, main_c) + fgap;
             (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Play", false, main_c);

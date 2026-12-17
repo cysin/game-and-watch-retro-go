@@ -332,10 +332,16 @@ int app_main_snes(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
         wdog_refresh();
 
         bool draw_frame = common_emu_frame_loop();
-        /* Never draw into the active buffer while LTDC still has a pending VBlank swap:
-         * prevents tearing/flickering of top Battery HUD and immediately recovers PPU time! */
+        /* Never draw into the active buffer while LTDC still has a pending VBlank swap.
+         * If LTDC is already approaching VBlank reload (lines 232..247), wait the sub-ms
+         * remainder for VBR to clear instead of locking onto 30 FPS even-frame skip! */
         if (draw_frame && lcd_is_swap_pending()) {
-            draw_frame = false;
+            uint32_t cur_y = lcd_get_pixel_position() & 0xFFFFu;
+            if (cur_y >= 232u && cur_y < GW_LCD_RELOAD_LINE) {
+                lcd_sleep_while_swap_pending();
+            } else {
+                draw_frame = false;
+            }
         }
         /* Hard liveness guarantee: NEVER skip more than 1 consecutive video frame!
          * Prevents any permanent frozen-screen deadlock during sustained >16.68 ms blasts
@@ -366,38 +372,37 @@ int app_main_snes(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
         uint16_t *fb = draw_frame ? lcd_get_active_buffer() : NULL;
         snes_run_frame(fb, GW_LCD_WIDTH, muted ? NULL : audio_tmp, (uint32_t)audio_len);
 
-        if (!muted) {
-            /* Never overwrite an unplayed DMA half-buffer at 1x speed.
-             * Whenever we arrive before the next DMA tick (waited in WFI), we are fully
-             * caught up to real-time audio pacing -> reset frame_integrator so skip_frames=2
-             * can NEVER lock draw_frame=false permanently and 60 FPS resumes immediately! */
-            rg_app_desc_t *app = odroid_system_get_app();
-            if (app && app->speedupEnabled == SPEEDUP_1x) {
-                bool waited_dma = false;
-                while (dma_counter == last_audio_dma && audio_is_hw_active()) {
-                    waited_dma = true;
-                    cpumon_sleep();
-                }
-                if (waited_dma) {
-                    common_emu_frame_loop_reset_integrator();
-                }
-            }
-            memcpy(audio_get_active_buffer(), audio_tmp, (size_t)audio_len * sizeof(int16_t));
-            last_audio_dma = dma_counter;
-        }
-
         if (draw_frame) {
             common_ingame_overlay();
         }
 
+        /* Capture true CPU work cycles BEFORE sleeping for SAI DMA / VBlank */
         uint32_t busy_cycles = common_emu_get_dwt_cycles();
 
+        /* Arm LTDC VBlank swap BEFORE sleeping for SAI DMA (multisync locks to line 248) */
         if (draw_frame) {
             draw_snes_perf_hud(muted);
             lcd_swap();
         }
 
-        common_emu_sound_sync(false);
+        if (!muted) {
+            /* Never overwrite an unplayed DMA half-buffer at 1x speed.
+             * Whenever we arrive before the next DMA tick (waited in WFI), we are fully
+             * caught up to real-time audio pacing -> reset frame_integrator so 60 FPS resumes! */
+            bool waited_dma = false;
+            while (dma_counter == last_audio_dma && audio_is_hw_active()) {
+                waited_dma = true;
+                cpumon_sleep();
+            }
+            if (waited_dma) {
+                common_emu_frame_loop_reset_integrator();
+            }
+            memcpy(audio_get_active_buffer(), audio_tmp, (size_t)audio_len * sizeof(int16_t));
+            last_audio_dma = dma_counter;
+            common_emu_sound_sync_mark_dma();
+        } else {
+            common_emu_sound_sync(false);
+        }
 
         /* Keep unmuted SNES at P4 280 MHz (eliminates 224->280M PLL1/VOS/OSPI re-lock stalls
          * & frame-spike audio underruns during opening fades/Color Math while still using WFI sleep);

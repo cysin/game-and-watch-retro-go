@@ -7,10 +7,9 @@
 
 #define ODROID_DIALOG_CHOICE_SEPARATOR {0x0F0F0F0E, "-", "-", -1, NULL}
 
-#define FONT_COUNT 2
+#define FONT_COUNT 1
 
 extern uint8_t curr_font;
-extern const char *gui_fonts[FONT_COUNT];
 extern const int gui_font_count;
 
 extern lang_t *curr_lang;

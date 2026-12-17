@@ -479,35 +479,24 @@ void chrono_draw_cartridge_large(int x, int y, emu_id_t eid, const char *clean_t
 
     /* 1. Platform-distinctive physical casing silhouette */
     if (eid == EMU_ID_NES) {
-        /* NES Cartridge: top-left stepped notch + vertical grip ribs + connector recess */
+        /* NES Cartridge: top-left stepped notch + vertical grip ribs (clean unified bottom) */
         njemu_ui_draw_card(x, y, w, h, body_c, brd_c, true);
         njemu_ui_fill_rect(x + 1, y + 1, 22, 16, dark_c);
         for (int g = 0; g < 6; g++) {
             njemu_ui_fill_rect(x + 4 + g * 3, y + 3, 1, 12, brd_c);
         }
-        /* Bottom connector skirt */
-        njemu_ui_fill_rect(x + 8, y + h - 10, w - 16, 9, dark_c);
-        njemu_ui_draw_border(x + 8, y + h - 10, w - 16, 9, brd_c);
-        for (int p = x + 14; p < x + w - 14; p += 5) {
-            njemu_ui_fill_rect(p, y + h - 6, 2, 4, sel_c);
-        }
     } else if (eid == EMU_ID_CPS1) {
-        /* Capcom CPS-1 JAMMA Arcade PCB: mounting holes + IC array + gold edge fingers */
-        njemu_ui_draw_card(x, y, w, h - 7, body_c, brd_c, true);
+        /* Capcom CPS-1 Arcade PCB: full 104x108 board + 4 brass corner mounts + top ROM ICs */
+        njemu_ui_draw_card(x, y, w, h, body_c, brd_c, true);
         /* 4 brass PCB corner mounting holes */
         njemu_ui_draw_border(x + 3, y + 3, 5, 5, sel_c);
         njemu_ui_draw_border(x + w - 8, y + 3, 5, 5, sel_c);
-        njemu_ui_draw_border(x + 3, y + h - 15, 5, 5, sel_c);
-        njemu_ui_draw_border(x + w - 8, y + h - 15, 5, 5, sel_c);
+        njemu_ui_draw_border(x + 3, y + h - 8, 5, 5, sel_c);
+        njemu_ui_draw_border(x + w - 8, y + h - 8, 5, 5, sel_c);
         /* Top ROM IC chips along PCB top */
         for (int ic = 0; ic < 4; ic++) {
             njemu_ui_fill_rect(x + 15 + ic * 20, y + 4, 14, 7, dark_c);
             njemu_ui_draw_border(x + 15 + ic * 20, y + 4, 14, 7, brd_c);
-        }
-        /* Gold JAMMA edge connector fingers */
-        njemu_ui_fill_rect(x + 16, y + h - 8, w - 32, 8, dark_c);
-        for (int p = x + 19; p < x + w - 19; p += 4) {
-            njemu_ui_fill_rect(p, y + h - 7, 2, 6, sel_c);
         }
     } else if (eid == EMU_ID_MVS) {
         /* Neo Geo MVS Cartridge: heavy ribbed top + left cyan spine + SNK bezel */
@@ -839,7 +828,7 @@ void chrono_draw_home_frame(int zone, int hero_idx, int dock_idx,
             }
             fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "Play", true, main_c) + fgap;
             if (recent_n <= 1) {
-                fx = njemu_ui_draw_footer_key_hint(fx, fy, "B", "Opt", false, main_c) + fgap;
+                fx = njemu_ui_draw_footer_key_hint(fx, fy, "B", "Options", false, main_c) + fgap;
             }
             fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Watch", false, main_c) + fgap;
             (void)njemu_ui_draw_footer_key_hint(fx, fy, "P", "Hub", false, main_c);
@@ -1068,7 +1057,7 @@ void chrono_draw_library_frame(tab_t *tab, int x_off)
             }
 
             /* Row 3: Quick action cue */
-            const char *cta = has_sv ? "A:Resume SEL:Opt" : "A:Play   SEL:Opt";
+            const char *cta = has_sv ? "A: Resume State" : "A: Start Game";
             i18n_draw_text_line(204, (uint16_t)(iy + 33), 106, cta, sel_c, surface_c, 1, curr_lang);
         }
     }
@@ -1077,17 +1066,16 @@ void chrono_draw_library_frame(tab_t *tab, int x_off)
     njemu_ui_fill_rect(0, GW_LCD_HEIGHT - LIB_FTR_H, GW_LCD_WIDTH, LIB_FTR_H, main_c);
     njemu_ui_fill_rect(0, GW_LCD_HEIGHT - LIB_FTR_H, GW_LCD_WIDTH, 1, border_c);
     {
-        int fx = 4;
+        int fx = 6;
         const int fy = GW_LCD_HEIGHT - LIB_FTR_H + 4;
-        const int fgap = 4;
+        const int fgap = 7;
         bool has_items = (tab && !tab->is_empty && tab->listbox.length > 0);
         fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Console", true, main_c) + fgap;
         if (has_items) {
             fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "Play", true, main_c) + fgap;
-            fx = njemu_ui_draw_footer_key_hint(fx, fy, "SEL", "Opt", false, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "SEL", "Options", false, main_c) + fgap;
         }
-        fx = njemu_ui_draw_footer_key_hint(fx, fy, "B", "Home", false, main_c) + fgap;
-        (void)njemu_ui_draw_footer_key_hint(fx, fy, "T", "Watch", false, main_c);
+        (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Home", false, main_c);
     }
     if (tab && !tab->is_empty && tab->listbox.length > 0) {
         char pos[24];
@@ -1111,7 +1099,7 @@ typedef enum {
 static int hub_row_count(int cat)
 {
     switch (cat) {
-    case HUB_CAT_DISPLAY: return 6;
+    case HUB_CAT_DISPLAY: return 5;
     case HUB_CAT_POWER:   return 5;
     case HUB_CAT_CLOCK:   return 7;
     case HUB_CAT_SYSTEM:  return 6;
@@ -1243,15 +1231,11 @@ void chrono_draw_control_hub_frame(int cat_idx, int row_idx, const chrono_hw_inf
                 is_theme = true;
                 break;
             case 3:
-                strcpy(lbl, "Font Style");
-                strcpy(val, odroid_settings_font_get() ? "< Bold >" : "< Sans >");
-                break;
-            case 4:
                 strcpy(lbl, "Battery HUD");
                 strcpy(val, odroid_settings_battery_hud_get() ? "< On >" : "< Off >");
                 if (odroid_settings_battery_hud_get()) vcol = badge_s_c;
                 break;
-            case 5: {
+            case 4: {
                 uint8_t sp = odroid_settings_turbo_interval_get();
                 if (sp > 4) sp = 2;
                 strcpy(lbl, "Turbo Speed");
@@ -1373,7 +1357,7 @@ void chrono_draw_control_hub_frame(int cat_idx, int row_idx, const chrono_hw_inf
         const int fgap = 7;
         fx = njemu_ui_draw_footer_key_hint(fx, fy, "SEL", "Tab", true, main_c) + fgap;
         fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_UD, "Row", false, main_c) + fgap;
-        fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Adj", true, main_c) + fgap;
+        fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Adjust", true, main_c) + fgap;
         fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Watch", false, main_c) + fgap;
         (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Back", false, main_c);
     }
@@ -1535,15 +1519,9 @@ void chrono_show_control_hub(void_callback_t bg_repaint)
                 curr_colors = (colors_t *)&gui_colors[c];
                 cfg_dirty = true;
             } else if (s_hub_row == 3) {
-                int8_t f = odroid_settings_font_get() ^ 1;
-                if (f >= gui_font_count) f = 0;
-                odroid_settings_font_set(f);
-                curr_font = (uint8_t)f;
-                cfg_dirty = true;
-            } else if (s_hub_row == 4) {
                 odroid_settings_battery_hud_set(!odroid_settings_battery_hud_get());
                 cfg_dirty = true;
-            } else if (s_hub_row == 5) {
+            } else if (s_hub_row == 4) {
                 uint8_t sp = odroid_settings_turbo_interval_get();
                 sp = (uint8_t)((sp + (dir < 0 ? 4u : 1u)) % 5u);
                 odroid_settings_turbo_interval_set(sp);

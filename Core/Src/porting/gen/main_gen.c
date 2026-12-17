@@ -363,7 +363,15 @@ int app_main_gen(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
 
         bool draw_frame = common_emu_frame_loop();
         if (draw_frame && lcd_is_swap_pending()) {
-            draw_frame = false;
+            /* If LTDC is already approaching VBlank reload (lines 232..247, e.g. muted sync at
+             * line 239 or multisync waking slightly before line 248), wait the sub-millisecond
+             * remainder for VBR to clear instead of locking onto 30 FPS even-frame skip! */
+            uint32_t cur_y = lcd_get_pixel_position() & 0xFFFFu;
+            if (cur_y >= 232u && cur_y < GW_LCD_RELOAD_LINE) {
+                lcd_sleep_while_swap_pending();
+            } else {
+                draw_frame = false;
+            }
         }
         /* Anti-deadlock liveness guarantee: never skip >1 consecutive video frame */
         if (!draw_frame && consec_skips >= 1u) {
@@ -392,34 +400,36 @@ int app_main_gen(uint8_t load_state, uint8_t start_paused, uint8_t save_slot)
         uint16_t *fb = draw_frame ? lcd_get_active_buffer() : NULL;
         gen_run_frame(fb, GW_LCD_WIDTH, muted ? NULL : s_gen_audio_tmp, (uint32_t)audio_len);
 
-        if (!muted) {
-            rg_app_desc_t *app = odroid_system_get_app();
-            if (app && app->speedupEnabled == SPEEDUP_1x) {
-                bool waited_dma = false;
-                while (dma_counter == last_audio_dma && audio_is_hw_active()) {
-                    waited_dma = true;
-                    cpumon_sleep();
-                }
-                if (waited_dma) {
-                    common_emu_frame_loop_reset_integrator();
-                }
-            }
-            memcpy(audio_get_active_buffer(), s_gen_audio_tmp, (size_t)audio_len * sizeof(int16_t));
-            last_audio_dma = dma_counter;
-        }
-
         if (draw_frame) {
             common_ingame_overlay();
         }
 
+        /* Capture true CPU work cycles BEFORE sleeping for SAI DMA / VBlank */
         uint32_t busy_cycles = common_emu_get_dwt_cycles();
 
+        /* Arm LTDC VBlank swap BEFORE sleeping for SAI DMA (which multisync locks to
+         * GW_LCD_RELOAD_LINE = 248). Calling lcd_swap() after SAI DMA misses line 248
+         * and permanently locks lcd_is_swap_pending() into 30 FPS even-frame skip! */
         if (draw_frame) {
             draw_gen_perf_hud(muted);
             lcd_swap();
         }
 
-        common_emu_sound_sync(false);
+        if (!muted) {
+            bool waited_dma = false;
+            while (dma_counter == last_audio_dma && audio_is_hw_active()) {
+                waited_dma = true;
+                cpumon_sleep();
+            }
+            if (waited_dma) {
+                common_emu_frame_loop_reset_integrator();
+            }
+            memcpy(audio_get_active_buffer(), s_gen_audio_tmp, (size_t)audio_len * sizeof(int16_t));
+            last_audio_dma = dma_counter;
+            common_emu_sound_sync_mark_dma();
+        } else {
+            common_emu_sound_sync(false);
+        }
 
         /* Auto-DVFS: P2 144M..P4 280M when unmuted, all the way down to P1 84M when muted! */
         common_emu_dvfs_update(busy_cycles, !draw_frame,

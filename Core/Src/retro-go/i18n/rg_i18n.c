@@ -14,12 +14,6 @@
 #define FONT_DATA
 
 #include "fonts/font_cp1252_Sans_serif.h"
-#include "fonts/font_cp1252_Sans_serif_Bold.h"
-
-const char *gui_fonts[FONT_COUNT] = {
-    font_cp1252_Sans_serif,
-    font_cp1252_Sans_serif_Bold,
-};
 
 #include "rg_i18n_en_us.c"
 
@@ -35,8 +29,7 @@ const int gui_lang_count = 1;
 
 static inline const uint8_t *active_font_ptr(void)
 {
-    uint8_t idx = (curr_font < FONT_COUNT) ? curr_font : 0;
-    return (const uint8_t *)gui_fonts[idx];
+    return (const uint8_t *)font_cp1252_Sans_serif;
 }
 
 int i18n_get_text_height(void)
