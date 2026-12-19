@@ -732,27 +732,27 @@ void odroid_overlay_draw_dialog(const char *header, odroid_dialog_choice_t *opti
         const int gap = 10;
 
         if (has_sel) {
-            int w_ok   = njemu_ui_measure_footer_key_hint("A", "OK");
-            int w_back = njemu_ui_measure_footer_key_hint("B", "Back");
-            int w_scr  = scrollable ? (njemu_ui_measure_footer_dir_hint(UI_KEY_UD, "Scroll") + gap) : 0;
+            int w_ok   = njemu_ui_measure_footer_key_hint("A", TR(TXT_OK));
+            int w_back = njemu_ui_measure_footer_key_hint("B", TR(TXT_BACK));
+            int w_scr  = scrollable ? (njemu_ui_measure_footer_dir_hint(UI_KEY_UD, TR(TXT_SCROLL)) + gap) : 0;
             bool show_scr = scrollable && (w_scr + w_ok + gap + w_back <= box_width - 12);
             int tot_w = (show_scr ? w_scr : 0) + w_ok + gap + w_back;
             int fx = box_x + (box_width - tot_w) / 2;
             if (show_scr) {
-                fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_UD, "Scroll", false, curr_colors->main_c) + gap;
+                fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_UD, TR(TXT_SCROLL), false, curr_colors->main_c) + gap;
             }
-            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "OK", true, curr_colors->main_c) + gap;
-            (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Back", false, curr_colors->main_c);
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", TR(TXT_OK), true, curr_colors->main_c) + gap;
+            (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", TR(TXT_BACK), false, curr_colors->main_c);
         } else {
-            int w_cls = njemu_ui_measure_footer_key_hint("B", "Close");
-            int w_scr = scrollable ? (njemu_ui_measure_footer_dir_hint(UI_KEY_UD, "Scroll") + gap) : 0;
+            int w_cls = njemu_ui_measure_footer_key_hint("B", TR(TXT_CLOSE));
+            int w_scr = scrollable ? (njemu_ui_measure_footer_dir_hint(UI_KEY_UD, TR(TXT_SCROLL)) + gap) : 0;
             bool show_scr = scrollable && (w_scr + w_cls <= box_width - 12);
             int tot_w = (show_scr ? w_scr : 0) + w_cls;
             int fx = box_x + (box_width - tot_w) / 2;
             if (show_scr) {
-                fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_UD, "Scroll", false, curr_colors->main_c) + gap;
+                fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_UD, TR(TXT_SCROLL), false, curr_colors->main_c) + gap;
             }
-            (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Close", true, curr_colors->main_c);
+            (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", TR(TXT_CLOSE), true, curr_colors->main_c);
         }
     }
 
@@ -1019,11 +1019,11 @@ int odroid_overlay_confirm(const char *text, bool yes_selected, void_callback_t 
     odroid_dialog_choice_t choices[] = {
         {0, text, "", -1, NULL},
         ODROID_DIALOG_CHOICE_SEPARATOR,
-        {1, curr_lang->s_Yes, "", 1, NULL},
-        {0, curr_lang->s_No, "", 1, NULL},
+        {1, TR(TXT_YES), "", 1, NULL},
+        {0, TR(TXT_NO), "", 1, NULL},
         ODROID_DIALOG_CHOICE_LAST,
     };
-    return odroid_overlay_dialog(curr_lang->s_PlsChose, choices, yes_selected ? 2 : 3, repaint);
+    return odroid_overlay_dialog(TR(TXT_CONFIRM), choices, yes_selected ? 2 : 3, repaint);
 }
 
 void odroid_overlay_alert(const char *text)
@@ -1031,10 +1031,10 @@ void odroid_overlay_alert(const char *text)
     odroid_dialog_choice_t choices[] = {
         {0, text, "", -1, NULL},
         ODROID_DIALOG_CHOICE_SEPARATOR,
-        {1, curr_lang->s_OK, "", 1, NULL},
+        {1, TR(TXT_OK), "", 1, NULL},
         ODROID_DIALOG_CHOICE_LAST,
     };
-    odroid_overlay_dialog(curr_lang->s_Confirm, choices, 2, NULL);
+    odroid_overlay_dialog(TR(TXT_CONFIRM), choices, 2, NULL);
 }
 
 static bool volume_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
@@ -1051,7 +1051,7 @@ static bool volume_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event
         odroid_audio_volume_set(++level);
 
     if (level == 0)
-        sprintf(option->value, "MUTE");
+        strcpy(option->value, TR(TXT_MUTE));
     else
         sprintf(option->value, "%d/%d", level, max);
     return event == ODROID_DIALOG_ENTER;
@@ -1075,7 +1075,7 @@ static bool brightness_update_cb(odroid_dialog_choice_t *option, odroid_dialog_e
 
 static bool turbo_buttons_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
 {
-    const char *GW_Turbo_Buttons[] = {curr_lang->s_Turbo_None, curr_lang->s_Turbo_A, curr_lang->s_Turbo_B, curr_lang->s_Turbo_AB};
+    const char *GW_Turbo_Buttons[] = {TR(TXT_NONE), "A", "B", TR(TXT_TURBO_AB)};
     int8_t turbo_buttons = odroid_settings_turbo_buttons_get();
 
     if (event == ODROID_DIALOG_PREV)
@@ -1109,9 +1109,9 @@ int odroid_overlay_settings_menu(odroid_dialog_choice_t *extra_options, void_cal
     static char turbo_value[25];
 
     odroid_dialog_choice_t options[MAX_OPTIONS_COUNT] = {
-        {0x0F0F0E01, curr_lang->s_Brightness, bright_value, 1, &brightness_update_cb},
-        {0x0F0F0E02, curr_lang->s_Volume, volume_value, 1, &volume_update_cb},
-        {2, curr_lang->s_Turbo_Button, turbo_value, 1, &turbo_buttons_update_cb},
+        {0x0F0F0E01, TR(TXT_BRIGHTNESS), bright_value, 1, &brightness_update_cb},
+        {0x0F0F0E02, TR(TXT_VOLUME), volume_value, 1, &volume_update_cb},
+        {2, TR(TXT_TURBO), turbo_value, 1, &turbo_buttons_update_cb},
 
         ODROID_DIALOG_CHOICE_LAST,
     };
@@ -1129,7 +1129,7 @@ int odroid_overlay_settings_menu(odroid_dialog_choice_t *extra_options, void_cal
         }
     }
 
-    int ret = odroid_overlay_dialog(curr_lang->s_OptionsTit, options, 0, repaint);
+    int ret = odroid_overlay_dialog(TR(TXT_OPTIONS_TITLE), options, 0, repaint);
 
     odroid_settings_commit();
 

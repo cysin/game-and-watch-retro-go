@@ -257,7 +257,7 @@ void chrono_draw_sleep_frame(int collapse_px)
         njemu_ui_fill_rect(0, 0, GW_LCD_WIDTH, GW_LCD_HEIGHT, bg_c);
         chrono_draw_emblem_large(160, 92, 22, 2, sel_c, fg_c, sel_c);
         chrono_draw_wordmark((GW_LCD_WIDTH - 139) / 2, 130, fg_c, sel_c, bg_c);
-        const char *msg = "STANDBY";
+        const char *msg = TR(TXT_STANDBY);
         int mw = i18n_get_text_width(msg, curr_lang);
         i18n_draw_text_line((uint16_t)((GW_LCD_WIDTH - mw) / 2), 158, (uint16_t)(mw + 4), msg, dis_c, bg_c, 1, curr_lang);
         return;
@@ -583,7 +583,7 @@ static emu_id_t chrono_tab_emu_id(const tab_t *tab)
 static void chrono_fmt_rtc_short(uint32_t packed, char *out, size_t len)
 {
     if (packed == 0u) {
-        snprintf(out, len, "Saved");
+        snprintf(out, len, "%s", TR(TXT_SAVED));
         return;
     }
     unsigned mon = (packed >> 22) & 0x0Fu;
@@ -679,11 +679,11 @@ void chrono_draw_home_frame(int zone, int hero_idx, int dock_idx,
         /* Zone 0 header: active gold jewel pip when focused; mirrored [UP] keycap when Dock is focused */
         if (hero_focus) {
             njemu_ui_fill_rect(tx, hy + 7, 3, 9, sel_c);
-            i18n_draw_text_line((uint16_t)(tx + 7), (uint16_t)(hy + 6), 130, "CONTINUE PLAYING",
+            i18n_draw_text_line((uint16_t)(tx + 7), (uint16_t)(hy + 6), 130, TR(TXT_CONTINUE_PLAYING),
                                 sel_c, card_bg, 1, curr_lang);
         } else {
             int kw = njemu_ui_draw_dir_keycap(tx, hy + 5, UI_KEY_UP, main_c, sel_c, sel_c);
-            i18n_draw_text_line((uint16_t)(tx + kw + 5), (uint16_t)(hy + 6), 130, "CONTINUE PLAYING",
+            i18n_draw_text_line((uint16_t)(tx + kw + 5), (uint16_t)(hy + 6), 130, TR(TXT_CONTINUE_PLAYING),
                                 text_c, card_bg, 1, curr_lang);
         }
 
@@ -717,31 +717,31 @@ void chrono_draw_home_frame(int zone, int hero_idx, int dock_idx,
         if (has_sv) {
             char ts[20];
             chrono_fmt_rtc_short(odroid_settings_rom_save_time_get(rf->id), ts, sizeof(ts));
-            if (cht_tot > 0 && cht_act > 0) snprintf(st_line, sizeof(st_line), "Save %s | Cht %d/%d", ts, cht_act, cht_tot);
-            else                            snprintf(st_line, sizeof(st_line), "Saved %s", ts);
+            if (cht_tot > 0 && cht_act > 0) snprintf(st_line, sizeof(st_line), TR(TXT_FMT_SAVE_CHT), ts, cht_act, cht_tot);
+            else                            snprintf(st_line, sizeof(st_line), TR(TXT_FMT_SAVED_TS), ts);
         } else if (cht_tot > 0) {
-            snprintf(st_line, sizeof(st_line), "Ready  |  Cheats %d/%d", cht_act, cht_tot);
+            snprintf(st_line, sizeof(st_line), TR(TXT_FMT_READY_CHEATS), cht_act, cht_tot);
         } else {
-            snprintf(st_line, sizeof(st_line), "Ready to Play");
+            snprintf(st_line, sizeof(st_line), "%s", TR(TXT_READY_TO_PLAY));
         }
         i18n_draw_text_line((uint16_t)(tx + 42), (uint16_t)(hy + 50), (uint16_t)(tw - 42),
                             st_line, has_sv ? badge_s_c : dis_c, card_bg, 1, curr_lang);
 
         /* Bottom Action CTA pill inside Hero */
-        const char *cta = has_sv ? "A: RESUME" : "A: LAUNCH";
+        const char *cta = has_sv ? TR(TXT_CTA_RESUME) : TR(TXT_CTA_LAUNCH);
         njemu_ui_draw_chamfer_pill(tx, hy + 68, 86, 15,
                                    hero_focus ? sel_c : main_c,
                                    hero_focus ? sel_c : border_c,
                                    hero_focus ? bg_c  : text_c, cta);
         i18n_draw_text_line((uint16_t)(tx + 94), (uint16_t)(hy + 70), 120,
-                            "B: Details", dis_c, card_bg, 1, curr_lang);
+                            TR(TXT_B_DETAILS), dis_c, card_bg, 1, curr_lang);
     } else {
         /* Fresh boot welcome hero card (no recent games yet) */
         njemu_ui_draw_card(hx, hy, hw, hh, surface_c, hero_focus ? sel_c : border_c, true);
         chrono_draw_emblem_large(hx + 36, hy + 44, 20, 3, sel_c, sel_fg_c, sel_c);
-        i18n_draw_text_line(hx + 72, hy + 16, 220, "WELCOME TO CHRONO OS", sel_c, surface_c, 1, curr_lang);
-        i18n_draw_text_line(hx + 72, hy + 36, 220, "Select any console below to open", text_c, surface_c, 1, curr_lang);
-        i18n_draw_text_line(hx + 72, hy + 52, 220, "your 64MB pocket cartridge archive.", dis_c, surface_c, 1, curr_lang);
+        i18n_draw_text_line(hx + 72, hy + 16, 220, TR(TXT_WELCOME), sel_c, surface_c, 1, curr_lang);
+        i18n_draw_text_line(hx + 72, hy + 36, 220, TR(TXT_WELCOME_L2), text_c, surface_c, 1, curr_lang);
+        i18n_draw_text_line(hx + 72, hy + 52, 220, TR(TXT_WELCOME_L3), dis_c, surface_c, 1, curr_lang);
     }
 
     /* 3. CONSOLE DOCK (6 Interactive Hardware Cards, y = 121..213) */
@@ -758,7 +758,7 @@ void chrono_draw_home_frame(int zone, int hero_idx, int dock_idx,
     {
         uint16_t dock_hdr_c = (zone == 1) ? sel_c : dis_c;
         njemu_ui_fill_rect(8, 123, 3, 9, dock_hdr_c);
-        i18n_draw_text_line(15, 122, 90, "CONSOLES", dock_hdr_c, bg_c, 1, curr_lang);
+        i18n_draw_text_line(15, 122, 90, TR(TXT_CONSOLES_HDR), dock_hdr_c, bg_c, 1, curr_lang);
     }
 
     if (sel_tab) {
@@ -800,7 +800,7 @@ void chrono_draw_home_frame(int zone, int hero_idx, int dock_idx,
         njemu_ui_draw_icon16x12(cx + (cw - 16) / 2, cy + 14, njemu_emu_icon_id(eid), sc);
 
         /* Short label */
-        const char *lbl = (eid == EMU_ID_UNKNOWN) ? "FAV" : njemu_emu_short_tag(eid);
+        const char *lbl = (eid == EMU_ID_UNKNOWN) ? TR(TXT_FAV_SHORT) : njemu_emu_short_tag(eid);
         int lw = i18n_get_text_width(lbl, curr_lang);
         i18n_draw_text_line((uint16_t)(cx + (cw - lw) / 2), (uint16_t)(cy + 33),
                             (uint16_t)(cw - 4), lbl, active ? sel_fg_c : text_c, cbg, 1, curr_lang);
@@ -822,24 +822,24 @@ void chrono_draw_home_frame(int zone, int hero_idx, int dock_idx,
         const int fy = 222;
         const int fgap = 8;
         if (zone == 0) {
-            fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_DOWN, "Consoles", true, main_c) + fgap;
+            fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_DOWN, TR(TXT_K_CONSOLES), true, main_c) + fgap;
             if (recent_n > 1) {
-                fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Recent", false, main_c) + fgap;
+                fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, TR(TXT_K_RECENT), false, main_c) + fgap;
             }
-            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "Play", true, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", TR(TXT_K_PLAY), true, main_c) + fgap;
             if (recent_n <= 1) {
-                fx = njemu_ui_draw_footer_key_hint(fx, fy, "B", "Options", false, main_c) + fgap;
+                fx = njemu_ui_draw_footer_key_hint(fx, fy, "B", TR(TXT_K_OPTIONS), false, main_c) + fgap;
             }
-            fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Watch", false, main_c) + fgap;
-            (void)njemu_ui_draw_footer_key_hint(fx, fy, "P", "Hub", false, main_c);
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", TR(TXT_K_WATCH), false, main_c) + fgap;
+            (void)njemu_ui_draw_footer_key_hint(fx, fy, "P", TR(TXT_K_HUB), false, main_c);
         } else {
             if (recent_n > 0) {
-                fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_UP, "Recent", true, main_c) + fgap;
+                fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_UP, TR(TXT_K_RECENT), true, main_c) + fgap;
             }
-            fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Console", true, main_c) + fgap;
-            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "Open", true, main_c) + fgap;
-            fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Watch", false, main_c) + fgap;
-            (void)njemu_ui_draw_footer_key_hint(fx, fy, "P", "Hub", false, main_c);
+            fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, TR(TXT_K_CONSOLE), true, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", TR(TXT_K_OPEN), true, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", TR(TXT_K_WATCH), false, main_c) + fgap;
+            (void)njemu_ui_draw_footer_key_hint(fx, fy, "P", TR(TXT_K_HUB), false, main_c);
         }
     }
 }
@@ -926,9 +926,9 @@ void chrono_draw_library_frame(tab_t *tab, int x_off)
     if (!tab || tab->is_empty || tab->listbox.length <= 0) {
         njemu_ui_draw_card(28, 70, 264, 96, surface_c, border_c, true);
         njemu_ui_draw_icon16x12(152, 82, is_fav_tab ? UI_ICON_FAV : njemu_emu_icon_id(tab_eid), sys_c);
-        const char *m1 = is_fav_tab ? "No Favorite Cartridges Yet" : "No Games in This Slot";
-        const char *m2 = is_fav_tab ? "Press SELECT on a game to add Favorites" : "Press B to return to Home";
-        const char *m3 = "Press LEFT / RIGHT to switch console";
+        const char *m1 = is_fav_tab ? TR(TXT_NO_FAV_YET) : TR(TXT_NO_GAMES_SLOT);
+        const char *m2 = is_fav_tab ? TR(TXT_HINT_ADD_FAV) : TR(TXT_HINT_B_HOME);
+        const char *m3 = TR(TXT_HINT_LR_CONSOLE);
         int w1 = i18n_get_text_width(m1, curr_lang);
         int w2 = i18n_get_text_width(m2, curr_lang);
         int w3 = i18n_get_text_width(m3, curr_lang);
@@ -1038,26 +1038,26 @@ void chrono_draw_library_frame(tab_t *tab, int x_off)
             if (has_sv) {
                 char ts[20], sline[28];
                 chrono_fmt_rtc_short(odroid_settings_rom_save_time_get(sel_file->id), ts, sizeof(ts));
-                snprintf(sline, sizeof(sline), "SAV %s", ts);
+                snprintf(sline, sizeof(sline), TR(TXT_FMT_SAV), ts);
                 i18n_draw_text_line(204, (uint16_t)iy, 106, sline, badge_s_c, surface_c, 1, curr_lang);
             } else {
-                i18n_draw_text_line(204, (uint16_t)iy, 106, "No Save State", dis_c, surface_c, 1, curr_lang);
+                i18n_draw_text_line(204, (uint16_t)iy, 106, TR(TXT_NO_SAVE_STATE), dis_c, surface_c, 1, curr_lang);
             }
 
             /* Row 2: Cheats or Invincible Mod */
             if (cht_tot > 0) {
                 char cline[28];
-                snprintf(cline, sizeof(cline), "Cheats: %d/%d %s", cht_act, cht_tot, cht_act ? "ON" : "");
+                snprintf(cline, sizeof(cline), TR(TXT_FMT_CHEATS_LINE), cht_act, cht_tot, cht_act ? TR(TXT_ON_UP) : "");
                 i18n_draw_text_line(204, (uint16_t)(iy + 16), 106, cline,
                                     cht_act ? badge_c_c : text_c, surface_c, 1, curr_lang);
             } else if (meta.is_invincible) {
-                i18n_draw_text_line(204, (uint16_t)(iy + 16), 106, "Invincible Mod", sel_c, surface_c, 1, curr_lang);
+                i18n_draw_text_line(204, (uint16_t)(iy + 16), 106, TR(TXT_INVINCIBLE_MOD), sel_c, surface_c, 1, curr_lang);
             } else {
-                i18n_draw_text_line(204, (uint16_t)(iy + 16), 106, "Original ROM", dis_c, surface_c, 1, curr_lang);
+                i18n_draw_text_line(204, (uint16_t)(iy + 16), 106, TR(TXT_ORIGINAL_ROM), dis_c, surface_c, 1, curr_lang);
             }
 
             /* Row 3: Quick action cue */
-            const char *cta = has_sv ? "A: Resume State" : "A: Start Game";
+            const char *cta = has_sv ? TR(TXT_A_RESUME_STATE) : TR(TXT_A_START_GAME);
             i18n_draw_text_line(204, (uint16_t)(iy + 33), 106, cta, sel_c, surface_c, 1, curr_lang);
         }
     }
@@ -1070,12 +1070,12 @@ void chrono_draw_library_frame(tab_t *tab, int x_off)
         const int fy = GW_LCD_HEIGHT - LIB_FTR_H + 4;
         const int fgap = 7;
         bool has_items = (tab && !tab->is_empty && tab->listbox.length > 0);
-        fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Console", true, main_c) + fgap;
+        fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, TR(TXT_K_CONSOLE), true, main_c) + fgap;
         if (has_items) {
-            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", "Play", true, main_c) + fgap;
-            fx = njemu_ui_draw_footer_key_hint(fx, fy, "SEL", "Options", false, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "A", TR(TXT_K_PLAY), true, main_c) + fgap;
+            fx = njemu_ui_draw_footer_key_hint(fx, fy, "SEL", TR(TXT_K_OPTIONS), false, main_c) + fgap;
         }
-        (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Home", false, main_c);
+        (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", TR(TXT_K_HOME), false, main_c);
     }
     if (tab && !tab->is_empty && tab->listbox.length > 0) {
         char pos[24];
@@ -1099,7 +1099,7 @@ typedef enum {
 static int hub_row_count(int cat)
 {
     switch (cat) {
-    case HUB_CAT_DISPLAY: return 6;
+    case HUB_CAT_DISPLAY: return 7;
     case HUB_CAT_POWER:   return 5;
     case HUB_CAT_CLOCK:   return 7;
     case HUB_CAT_SYSTEM:  return 6;
@@ -1109,13 +1109,13 @@ static int hub_row_count(int cat)
 
 void chrono_draw_control_hub_frame(int cat_idx, int row_idx, const chrono_hw_info_t *hw)
 {
-    static const char * const cat_titles[HUB_CAT_COUNT] = { "DISPLAY", "POWER", "CLOCK", "SYSTEM" };
-    static const char * const cat_subs[HUB_CAT_COUNT]   = { "Look & Sound", "Eco & Batt", "Date & Time", "OS & Device" };
-    static const char * const power_lbl[3]  = { "Auto Eco", "Max Batt", "Perf 280M" };
-    static const char * const dim_lbl[3]    = { "Off", "30s", "60s" };
-    static const char * const islp_lbl[3]   = { "Off", "5 min", "10 min" };
+    const char * const cat_titles[HUB_CAT_COUNT] = { TR(TXT_HUB_DISPLAY), TR(TXT_HUB_POWER), TR(TXT_HUB_CLOCK), TR(TXT_HUB_SYSTEM) };
+    const char * const cat_subs[HUB_CAT_COUNT]   = { TR(TXT_HUB_SUB_DISPLAY), TR(TXT_HUB_SUB_POWER), TR(TXT_HUB_SUB_CLOCK), TR(TXT_HUB_SUB_SYSTEM) };
+    const char * const power_lbl[3]  = { TR(TXT_PWR_AUTO_ECO), TR(TXT_PWR_MAX_BATT), TR(TXT_PWR_PERF) };
+    const char * const dim_lbl[3]    = { TR(TXT_OFF), "30s", "60s" };
+    const char * const islp_lbl[3]   = { TR(TXT_OFF), TR(TXT_5_MIN), TR(TXT_10_MIN) };
     static const char * const tspd_lbl[5]   = { "24Hz", "20Hz", "15Hz", "10Hz", "6Hz" };
-    static const char * const wdays[7]      = { "MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN" };
+    const char * const wdays[7]      = { TR(TXT_WD_MON), TR(TXT_WD_TUE), TR(TXT_WD_WED), TR(TXT_WD_THU), TR(TXT_WD_FRI), TR(TXT_WD_SAT), TR(TXT_WD_SUN) };
 
     uint16_t bg_c      = curr_colors->bg_c;
     uint16_t main_c    = curr_colors->main_c;
@@ -1135,7 +1135,7 @@ void chrono_draw_control_hub_frame(int cat_idx, int row_idx, const chrono_hw_inf
     njemu_ui_fill_rect(0, 0, GW_LCD_WIDTH, 24, main_c);
     njemu_ui_fill_rect(0, 24, GW_LCD_WIDTH, 2, sel_c);
     chrono_draw_mini_emblem(7, 5, sel_c);
-    i18n_draw_text_line(27, 6, 150, "CONTROL HUB", sel_fg_c, main_c, 1, curr_lang);
+    i18n_draw_text_line(27, 6, 150, TR(TXT_CONTROL_HUB), sel_fg_c, main_c, 1, curr_lang);
     odroid_overlay_draw_clock_battery(GW_LCD_WIDTH - 5, 3);
 
     /* 2. Left Navigation Rail (x = 6..88, 4 large tactile cards) */
@@ -1168,10 +1168,10 @@ void chrono_draw_control_hub_frame(int cat_idx, int row_idx, const chrono_hw_inf
     if (cat_idx == HUB_CAT_POWER) {
         char pinfo[64];
         if (hw && hw->batt_mv[0]) {
-            snprintf(pinfo, sizeof(pinfo), "Batt: %s  (%s)", hw->batt_mv, hw->batt_state);
+            snprintf(pinfo, sizeof(pinfo), TR(TXT_FMT_BATT_HW), hw->batt_mv, hw->batt_state);
         } else {
             odroid_battery_state_t b = odroid_input_read_battery();
-            snprintf(pinfo, sizeof(pinfo), "Battery: %dmV  %u%%", b.millivolts, (unsigned)b.percentage);
+            snprintf(pinfo, sizeof(pinfo), TR(TXT_FMT_BATT_MV), b.millivolts, (unsigned)b.percentage);
         }
         njemu_ui_draw_card(px + 6, y, pw - 12, 20, bg_c, border_c, false);
         i18n_draw_text_line(px + 12, (uint16_t)(y + 4), pw - 24, pinfo, badge_s_c, bg_c, 1, curr_lang);
@@ -1213,36 +1213,40 @@ void chrono_draw_control_hub_frame(int cat_idx, int row_idx, const chrono_hw_inf
         if (cat_idx == HUB_CAT_DISPLAY) {
             switch (r) {
             case 0:
-                strcpy(lbl, "Brightness");
+                strcpy(lbl, TR(TXT_BRIGHTNESS));
                 bar_v = odroid_display_get_backlight();
                 bar_m = ODROID_BACKLIGHT_LEVEL_COUNT - 1;
                 snprintf(val, sizeof(val), "%d/10", bar_v + 1);
                 break;
             case 1:
-                strcpy(lbl, "Volume");
+                strcpy(lbl, TR(TXT_VOLUME));
                 bar_v = odroid_audio_volume_get();
                 bar_m = ODROID_AUDIO_VOLUME_MAX;
-                if (bar_v == 0) { strcpy(val, "MUTE"); vcol = C_ORANGE; }
+                if (bar_v == 0) { strcpy(val, TR(TXT_MUTE)); vcol = C_ORANGE; }
                 else            { snprintf(val, sizeof(val), "%d/9", bar_v); }
                 break;
             case 2:
-                strcpy(lbl, "Theme");
+                strcpy(lbl, TR(TXT_THEME));
                 snprintf(val, sizeof(val), "%s", curr_colors->name);
                 is_theme = true;
                 break;
             case 3:
-                strcpy(lbl, "Console Names");
-                strcpy(val, odroid_settings_console_region_jp_get() ? "< FC/SFC/MD >" : "< NES/SNES/GEN >");
+                strcpy(lbl, TR(TXT_LANGUAGE));
+                snprintf(val, sizeof(val), "< %s >", curr_lang->name);
                 break;
             case 4:
-                strcpy(lbl, "Battery HUD");
-                strcpy(val, odroid_settings_battery_hud_get() ? "< On >" : "< Off >");
+                strcpy(lbl, TR(TXT_CONSOLE_NAMES));
+                strcpy(val, odroid_settings_console_region_jp_get() ? "< FC/SFC/MD >" : "< NES/SNES/GEN >");
+                break;
+            case 5:
+                strcpy(lbl, TR(TXT_BATTERY_HUD));
+                strcpy(val, odroid_settings_battery_hud_get() ? TR(TXT_VAL_ON) : TR(TXT_VAL_OFF));
                 if (odroid_settings_battery_hud_get()) vcol = badge_s_c;
                 break;
-            case 5: {
+            case 6: {
                 uint8_t sp = odroid_settings_turbo_interval_get();
                 if (sp > 4) sp = 2;
-                strcpy(lbl, "Turbo Speed");
+                strcpy(lbl, TR(TXT_TURBO_SPEED));
                 snprintf(val, sizeof(val), "< %s >", tspd_lbl[sp]);
                 break;
             }
@@ -1252,70 +1256,70 @@ void chrono_draw_control_hub_frame(int cat_idx, int row_idx, const chrono_hw_inf
             case 0: {
                 uint8_t p = odroid_settings_power_profile_get();
                 if (p > 2) p = 0;
-                strcpy(lbl, "Power Mode");
+                strcpy(lbl, TR(TXT_POWER_MODE));
                 snprintf(val, sizeof(val), "< %s >", power_lbl[p]);
                 break;
             }
             case 1: {
                 uint8_t d = odroid_settings_auto_dim_get();
                 if (d > 2) d = 0;
-                strcpy(lbl, "Auto Dim");
+                strcpy(lbl, TR(TXT_AUTO_DIM));
                 snprintf(val, sizeof(val), "< %s >", dim_lbl[d]);
                 break;
             }
             case 2: {
                 uint8_t s = odroid_settings_ingame_sleep_get();
                 if (s > 2) s = 0;
-                strcpy(lbl, "Game Sleep");
+                strcpy(lbl, TR(TXT_GAME_SLEEP));
                 snprintf(val, sizeof(val), "< %s >", islp_lbl[s]);
                 break;
             }
             case 3: {
                 uint16_t mt = odroid_settings_MainMenuTimeoutS_get();
-                strcpy(lbl, "Idle Sleep");
-                if (mt == 0) strcpy(val, "< Off >");
-                else         snprintf(val, sizeof(val), "< %u min >", (unsigned)(mt / 60u));
+                strcpy(lbl, TR(TXT_IDLE_SLEEP));
+                if (mt == 0) strcpy(val, TR(TXT_VAL_OFF));
+                else         snprintf(val, sizeof(val), TR(TXT_FMT_VAL_MIN), (unsigned)(mt / 60u));
                 break;
             }
             case 4:
-                strcpy(lbl, "Deep Sleep Now");
-                strcpy(val, "Power Off >");
+                strcpy(lbl, TR(TXT_DEEP_SLEEP_NOW));
+                strcpy(val, TR(TXT_POWER_OFF_GO));
                 break;
             }
         } else if (cat_idx == HUB_CAT_CLOCK) {
             switch (r) {
-            case 0: strcpy(lbl, "Hour");   snprintf(val, sizeof(val), "< %02d >", GW_GetCurrentHour());   break;
-            case 1: strcpy(lbl, "Minute"); snprintf(val, sizeof(val), "< %02d >", GW_GetCurrentMinute()); break;
-            case 2: strcpy(lbl, "Second"); snprintf(val, sizeof(val), "< %02d >", GW_GetCurrentSecond()); break;
-            case 3: strcpy(lbl, "Year");   snprintf(val, sizeof(val), "< 20%02d >", GW_GetCurrentYear()); break;
-            case 4: strcpy(lbl, "Month");  snprintf(val, sizeof(val), "< %02d >", GW_GetCurrentMonth());  break;
-            case 5: strcpy(lbl, "Day");    snprintf(val, sizeof(val), "< %02d >", GW_GetCurrentDay());    break;
-            case 6: strcpy(lbl, "Open Watch Mode"); strcpy(val, "Launch >"); break;
+            case 0: strcpy(lbl, TR(TXT_HOUR));   snprintf(val, sizeof(val), "< %02d >", GW_GetCurrentHour());   break;
+            case 1: strcpy(lbl, TR(TXT_MINUTE)); snprintf(val, sizeof(val), "< %02d >", GW_GetCurrentMinute()); break;
+            case 2: strcpy(lbl, TR(TXT_SECOND)); snprintf(val, sizeof(val), "< %02d >", GW_GetCurrentSecond()); break;
+            case 3: strcpy(lbl, TR(TXT_YEAR));   snprintf(val, sizeof(val), "< 20%02d >", GW_GetCurrentYear()); break;
+            case 4: strcpy(lbl, TR(TXT_MONTH));  snprintf(val, sizeof(val), "< %02d >", GW_GetCurrentMonth());  break;
+            case 5: strcpy(lbl, TR(TXT_DAY));    snprintf(val, sizeof(val), "< %02d >", GW_GetCurrentDay());    break;
+            case 6: strcpy(lbl, TR(TXT_OPEN_WATCH_MODE)); strcpy(val, TR(TXT_LAUNCH_GO)); break;
             }
         } else if (cat_idx == HUB_CAT_SYSTEM) {
             switch (r) {
-            case 0: strcpy(lbl, "Controller Keymap"); strcpy(val, "Zelda G&W >"); break;
+            case 0: strcpy(lbl, TR(TXT_CONTROLLER_KEYMAP)); strcpy(val, "Zelda G&W >"); break;
             case 1:
 #if INTFLASH_BANK == 2
-                strcpy(lbl, "Reboot Zelda Stock OS");
+                strcpy(lbl, TR(TXT_REBOOT_STOCK));
                 strcpy(val, "Bank 1 >");
 #else
-                strcpy(lbl, "About CHRONO OS");
+                strcpy(lbl, TR(TXT_ABOUT_CHRONO));
                 strcpy(val, "64M");
 #endif
                 break;
-            case 2: strcpy(lbl, "Hardware & Flash Info"); strcpy(val, "Inspect >"); break;
+            case 2: strcpy(lbl, TR(TXT_HW_FLASH_INFO)); strcpy(val, TR(TXT_INSPECT_GO)); break;
             case 3:
-                strcpy(lbl, "Debug Clock");
-                strcpy(val, odroid_settings_DebugMenuDebugClockAlwaysOn_get() ? "< Always >" : "< Auto >");
+                strcpy(lbl, TR(TXT_DEBUG_CLOCK));
+                strcpy(val, odroid_settings_DebugMenuDebugClockAlwaysOn_get() ? TR(TXT_VAL_ALWAYS) : TR(TXT_VAL_AUTO));
                 break;
             case 4:
-                strcpy(lbl, "Multisync Border");
-                strcpy(val, odroid_settings_DebugMenuMultisyncDebug_get() ? "< On >" : "< Off >");
+                strcpy(lbl, TR(TXT_MULTISYNC_BORDER));
+                strcpy(val, odroid_settings_DebugMenuMultisyncDebug_get() ? TR(TXT_VAL_ON) : TR(TXT_VAL_OFF));
                 break;
             case 5:
-                strcpy(lbl, "Reset All Settings");
-                strcpy(val, "Factory >");
+                strcpy(lbl, TR(TXT_RESET_ALL));
+                strcpy(val, TR(TXT_FACTORY_GO));
                 vcol = C_ORANGE;
                 break;
             }
@@ -1358,11 +1362,11 @@ void chrono_draw_control_hub_frame(int cat_idx, int row_idx, const chrono_hw_inf
         int fx = 6;
         const int fy = 222;
         const int fgap = 7;
-        fx = njemu_ui_draw_footer_key_hint(fx, fy, "SEL", "Tab", true, main_c) + fgap;
-        fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_UD, "Row", false, main_c) + fgap;
-        fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, "Adjust", true, main_c) + fgap;
-        fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", "Watch", false, main_c) + fgap;
-        (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", "Back", false, main_c);
+        fx = njemu_ui_draw_footer_key_hint(fx, fy, "SEL", TR(TXT_K_TAB), true, main_c) + fgap;
+        fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_UD, TR(TXT_K_ROW), false, main_c) + fgap;
+        fx = njemu_ui_draw_footer_dir_hint(fx, fy, UI_KEY_LR, TR(TXT_K_ADJUST), true, main_c) + fgap;
+        fx = njemu_ui_draw_footer_key_hint(fx, fy, "T", TR(TXT_K_WATCH), false, main_c) + fgap;
+        (void)njemu_ui_draw_footer_key_hint(fx, fy, "B", TR(TXT_BACK), false, main_c);
     }
 }
 
@@ -1372,23 +1376,23 @@ static void show_hw_debug_dialog(void_callback_t bg_repaint)
     chrono_platform_get_hw_info(&hw);
 
     odroid_dialog_choice_t info[] = {
-        { -1, "OS Build",     hw.git_hash,   0, NULL },
+        { -1, TR(TXT_OS_BUILD),     hw.git_hash,   0, NULL },
         { -1, "Flash JEDEC",  hw.jedec_id,   0, NULL },
-        { -1, "Flash Chip",   hw.flash_name, 0, NULL },
+        { -1, TR(TXT_FLASH_CHIP),   hw.flash_name, 0, NULL },
         { -1, "SR / CR",      hw.flash_sr,   0, NULL },
-        { -1, "Erase Block",  hw.erase_size, 0, NULL },
+        { -1, TR(TXT_ERASE_BLOCK),  hw.erase_size, 0, NULL },
         ODROID_DIALOG_CHOICE_SEPARATOR,
         { -1, "Batt Raw/EMA", hw.batt_adc,   0, NULL },
         { -1, "Batt PC4/Pct", hw.batt_mv,    0, NULL },
-        { -1, "Batt State",   hw.batt_state, 0, NULL },
+        { -1, TR(TXT_BATT_STATE),   hw.batt_state, 0, NULL },
         ODROID_DIALOG_CHOICE_SEPARATOR,
         { -1, "DBGMCU ID",    hw.dbgmcu_id,  0, NULL },
         { -1, "DBGMCU CR",    hw.dbgmcu_cr,  0, NULL },
         ODROID_DIALOG_CHOICE_SEPARATOR,
-        { 0,  "Close",        "",            1, NULL },
+        { 0,  TR(TXT_CLOSE),        "",            1, NULL },
         ODROID_DIALOG_CHOICE_LAST
     };
-    odroid_overlay_dialog("Hardware & Flash", info, -1, bg_repaint);
+    odroid_overlay_dialog(TR(TXT_HW_TITLE), info, -1, bg_repaint);
 }
 
 static int s_hub_cat = 0;
@@ -1522,12 +1526,19 @@ void chrono_show_control_hub(void_callback_t bg_repaint)
                 curr_colors = (colors_t *)&gui_colors[c];
                 cfg_dirty = true;
             } else if (s_hub_row == 3) {
-                odroid_settings_console_region_jp_set(!odroid_settings_console_region_jp_get());
+                int lg = odroid_settings_language_get() + (dir < 0 ? -1 : 1);
+                if (lg < 0) lg = gui_lang_count - 1;
+                if (lg >= gui_lang_count) lg = 0;
+                odroid_settings_language_set((int8_t)lg);
+                i18n_set_language(lg);
                 cfg_dirty = true;
             } else if (s_hub_row == 4) {
-                odroid_settings_battery_hud_set(!odroid_settings_battery_hud_get());
+                odroid_settings_console_region_jp_set(!odroid_settings_console_region_jp_get());
                 cfg_dirty = true;
             } else if (s_hub_row == 5) {
+                odroid_settings_battery_hud_set(!odroid_settings_battery_hud_get());
+                cfg_dirty = true;
+            } else if (s_hub_row == 6) {
                 uint8_t sp = odroid_settings_turbo_interval_get();
                 sp = (uint8_t)((sp + (dir < 0 ? 4u : 1u)) % 5u);
                 odroid_settings_turbo_interval_set(sp);
@@ -1594,7 +1605,7 @@ void chrono_show_control_hub(void_callback_t bg_repaint)
                 odroid_settings_DebugMenuMultisyncDebug_set(on);
                 cfg_dirty = true;
             } else if (s_hub_row == 5 && enter) {
-                if (odroid_overlay_confirm("Reset all CHRONO OS settings?", false, hub_self_repaint) == 1) {
+                if (odroid_overlay_confirm(TR(TXT_CONFIRM_RESET_ALL), false, hub_self_repaint) == 1) {
                     odroid_settings_reset();
                     odroid_system_switch_app(0);
                 }
@@ -1689,25 +1700,25 @@ static void chrono_show_cartridge_drawer(retro_emulator_file_t *file)
         int idx = 0;
         if (has_save) {
             chrono_fmt_rtc_short(odroid_settings_rom_save_time_get(file->id), ts, sizeof(ts));
-            choices[idx++] = (odroid_dialog_choice_t){ 0, "Resume State",       ts, 1, NULL };
-            choices[idx++] = (odroid_dialog_choice_t){ 1, "New Game (Fresh)",   "", 1, NULL };
+            choices[idx++] = (odroid_dialog_choice_t){ 0, TR(TXT_RESUME_STATE),       ts, 1, NULL };
+            choices[idx++] = (odroid_dialog_choice_t){ 1, TR(TXT_NEW_GAME_FRESH),   "", 1, NULL };
         } else {
-            choices[idx++] = (odroid_dialog_choice_t){ 1, "Launch Cartridge",   "", 1, NULL };
+            choices[idx++] = (odroid_dialog_choice_t){ 1, TR(TXT_LAUNCH_CART),   "", 1, NULL };
         }
         choices[idx++] = (odroid_dialog_choice_t)ODROID_DIALOG_CHOICE_SEPARATOR;
-        choices[idx++] = (odroid_dialog_choice_t){ 3, is_fav ? "Remove Favorite (*)" : "Add Favorite (*)", "", 1, NULL };
+        choices[idx++] = (odroid_dialog_choice_t){ 3, is_fav ? TR(TXT_FAV_REMOVE) : TR(TXT_FAV_ADD), "", 1, NULL };
 
         int cht_act = 0, cht_tot = 0;
         chrono_count_cheats(file, &cht_act, &cht_tot);
         if (cht_tot > 0) {
             snprintf(cheat_val, sizeof(cheat_val), "%d/%d", cht_act, cht_tot);
-            choices[idx++] = (odroid_dialog_choice_t){ 4, "Cheats", cheat_val, 1, NULL };
+            choices[idx++] = (odroid_dialog_choice_t){ 4, TR(TXT_CHEATS), cheat_val, 1, NULL };
         }
         if (has_save) {
-            choices[idx++] = (odroid_dialog_choice_t){ 2, "Delete Saved State", "", 1, NULL };
+            choices[idx++] = (odroid_dialog_choice_t){ 2, TR(TXT_DELETE_SAVED_STATE), "", 1, NULL };
         }
-        choices[idx++] = (odroid_dialog_choice_t){ 6, "Controller Keymap", "", 1, NULL };
-        choices[idx++] = (odroid_dialog_choice_t){ 5, "Cartridge Info",    "", 1, NULL };
+        choices[idx++] = (odroid_dialog_choice_t){ 6, TR(TXT_CONTROLLER_KEYMAP), "", 1, NULL };
+        choices[idx++] = (odroid_dialog_choice_t){ 5, TR(TXT_CARTRIDGE_INFO),    "", 1, NULL };
         choices[idx++] = (odroid_dialog_choice_t)ODROID_DIALOG_CHOICE_LAST;
 
         int init_idx = 0;
@@ -1731,7 +1742,7 @@ static void chrono_show_cartridge_drawer(retro_emulator_file_t *file)
             emulator_start(file, sel == 0, false, 0);
             break;
         } else if (sel == 2) {
-            if (odroid_overlay_confirm("Delete saved state?", false, chrono_active_bg_repaint) == 1) {
+            if (odroid_overlay_confirm(TR(TXT_CONFIRM_DELETE_STATE), false, chrono_active_bg_repaint) == 1) {
                 store_erase(file->save_address, file->save_size);
                 odroid_settings_rom_save_time_set(file->id, 0u);
                 odroid_settings_commit();

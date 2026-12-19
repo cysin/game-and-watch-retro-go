@@ -361,7 +361,7 @@ static void event_handler(gui_event_t event, tab_t *tab)
             gui_sort_list(tab, 0);
             tab->is_empty = false;
         } else {
-            snprintf(tab->status, sizeof(tab->status), "No games");
+            snprintf(tab->status, sizeof(tab->status), "%s", TR(TXT_NO_GAMES));
             gui_resize_list(tab, 0);
             tab->is_empty = true;
         }
@@ -431,20 +431,20 @@ void emulator_show_file_info_ex(retro_emulator_file_t *file, void (*repaint)(voi
     if (emu_file_has_save(file)) {
         rg_rtc_format_packed(odroid_settings_rom_save_time_get(file->id), save_value, sizeof(save_value));
     } else {
-        snprintf(save_value, sizeof(save_value), "None");
+        snprintf(save_value, sizeof(save_value), "%s", TR(TXT_NONE));
     }
 
     odroid_dialog_choice_t choices[] = {
-        {-1, "Name",   filename_value, 0, NULL},
-        {-1, "System", sys_value,      0, NULL},
-        {-1, "Size",   size_value,     0, NULL},
-        {-1, "Save",   save_value,     0, NULL},
+        {-1, TR(TXT_INFO_NAME),   filename_value, 0, NULL},
+        {-1, TR(TXT_INFO_SYSTEM), sys_value,      0, NULL},
+        {-1, TR(TXT_INFO_SIZE),   size_value,     0, NULL},
+        {-1, TR(TXT_INFO_SAVE),   save_value,     0, NULL},
         ODROID_DIALOG_CHOICE_SEPARATOR,
-        {1,  "Close",  "",             1, NULL},
+        {1,  TR(TXT_CLOSE),  "",             1, NULL},
         ODROID_DIALOG_CHOICE_LAST
     };
 
-    odroid_overlay_dialog("Cartridge Info", choices, -1, repaint ? repaint : &gui_redraw_callback);
+    odroid_overlay_dialog(TR(TXT_CARTRIDGE_INFO), choices, -1, repaint ? repaint : &gui_redraw_callback);
 }
 
 void emulator_show_file_info(retro_emulator_file_t *file)
@@ -461,7 +461,7 @@ static bool cheat_update_cb(odroid_dialog_choice_t *option, odroid_dialog_event_
         is_on = !is_on;
         odroid_settings_ActiveGameGenieCodes_set(CHOSEN_FILE->id, option->id, is_on);
     }
-    strcpy(option->value, is_on ? "[ON]" : "off");
+    strcpy(option->value, is_on ? TR(TXT_CHEAT_ON) : TR(TXT_CHEAT_OFF));
     return false;
 }
 
@@ -484,7 +484,7 @@ void emulator_show_cheats_dialog(retro_emulator_file_t *file, void (*repaint)(vo
         choices[i].update_cb = cheat_update_cb;
     }
     choices[count] = last;
-    odroid_overlay_dialog("Cheats", choices, 0, repaint ? repaint : &gui_redraw_callback);
+    odroid_overlay_dialog(TR(TXT_CHEATS), choices, 0, repaint ? repaint : &gui_redraw_callback);
     rg_free(choices);
     odroid_settings_commit();
     CHOSEN_FILE = NULL;
@@ -519,8 +519,8 @@ bool emulator_show_file_menu(retro_emulator_file_t *file)
     rg_rtc_format_packed(odroid_settings_rom_save_time_get(file->id), ts, sizeof(ts));
 
     odroid_dialog_choice_t choices[] = {
-        {0, "Resume State", ts,  1, NULL},
-        {1, "New Game",     "",  1, NULL},
+        {0, TR(TXT_RESUME_STATE), ts,  1, NULL},
+        {1, TR(TXT_NEW_GAME),     "",  1, NULL},
         ODROID_DIALOG_CHOICE_LAST
     };
 
@@ -550,13 +550,13 @@ bool emulator_show_file_options(retro_emulator_file_t *file)
 
     if (has_save) {
         rg_rtc_format_packed(odroid_settings_rom_save_time_get(file->id), ts, sizeof(ts));
-        choices[idx++] = (odroid_dialog_choice_t){ 0, "Resume State", ts, 1, NULL };
-        choices[idx++] = (odroid_dialog_choice_t){ 1, "New Game",     "", 1, NULL };
+        choices[idx++] = (odroid_dialog_choice_t){ 0, TR(TXT_RESUME_STATE), ts, 1, NULL };
+        choices[idx++] = (odroid_dialog_choice_t){ 1, TR(TXT_NEW_GAME),     "", 1, NULL };
     } else {
-        choices[idx++] = (odroid_dialog_choice_t){ 1, "Start Game",   "", 1, NULL };
+        choices[idx++] = (odroid_dialog_choice_t){ 1, TR(TXT_START_GAME),   "", 1, NULL };
     }
     choices[idx++] = (odroid_dialog_choice_t)ODROID_DIALOG_CHOICE_SEPARATOR;
-    choices[idx++] = (odroid_dialog_choice_t){ 3, is_fav ? "Remove Favorite (*)" : "Add Favorite (*)", "", 1, NULL };
+    choices[idx++] = (odroid_dialog_choice_t){ 3, is_fav ? TR(TXT_FAV_REMOVE) : TR(TXT_FAV_ADD), "", 1, NULL };
 
 #if CHEAT_CODES == 1
     if (file->cheat_count > 0) {
@@ -566,13 +566,13 @@ bool emulator_show_file_options(retro_emulator_file_t *file)
             if (odroid_settings_ActiveGameGenieCodes_is_enabled(file->id, i)) act++;
         }
         snprintf(cheat_val, sizeof(cheat_val), "%d/%d", act, n);
-        choices[idx++] = (odroid_dialog_choice_t){ 4, "Cheats", cheat_val, 1, NULL };
+        choices[idx++] = (odroid_dialog_choice_t){ 4, TR(TXT_CHEATS), cheat_val, 1, NULL };
     }
 #endif
     if (has_save) {
-        choices[idx++] = (odroid_dialog_choice_t){ 2, "Delete State", "", 1, NULL };
+        choices[idx++] = (odroid_dialog_choice_t){ 2, TR(TXT_DELETE_STATE), "", 1, NULL };
     }
-    choices[idx++] = (odroid_dialog_choice_t){ 5, "Game Info", "", 1, NULL };
+    choices[idx++] = (odroid_dialog_choice_t){ 5, TR(TXT_GAME_INFO), "", 1, NULL };
     choices[idx++] = (odroid_dialog_choice_t)ODROID_DIALOG_CHOICE_LAST;
 
     char clean_title[48];
@@ -582,7 +582,7 @@ bool emulator_show_file_options(retro_emulator_file_t *file)
         gui_save_current_tab();
         emulator_start(file, sel == 0, false, 0);
     } else if (sel == 2) {
-        if (odroid_overlay_confirm("Delete saved state?", false, &gui_redraw_callback) == 1) {
+        if (odroid_overlay_confirm(TR(TXT_CONFIRM_DELETE_STATE), false, &gui_redraw_callback) == 1) {
             store_erase(file->save_address, file->save_size);
             odroid_settings_rom_save_time_set(file->id, 0u);
             odroid_settings_commit();

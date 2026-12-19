@@ -137,7 +137,7 @@ void app_check_data_loop(void)
         while (1) {
             wdog_refresh();
             int steps = uptime_get() - idle_s;
-            snprintf(s, sizeof(s), "%ds to sleep", 600 - steps);
+            snprintf(s, sizeof(s), TR(TXT_FMT_SECS_TO_SLEEP), 600 - steps);
             njemu_ui_fill_rect(6, 220, 120, 16, curr_colors->bg_c);
             i18n_draw_text_line(8, 222, 116, s, C_RED, curr_colors->bg_c, 1, curr_lang);
 

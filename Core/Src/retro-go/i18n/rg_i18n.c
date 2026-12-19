@@ -13,23 +13,149 @@
 
 #define FONT_DATA
 
+/* ASCII (0x20..0x7E): original crisp 1-bit Sans font */
 #include "fonts/font_cp1252_Sans_serif.h"
+/* Non-ASCII (UTF-8): 12x12 1-bit glyph subset used by translations (generated) */
+#include "fonts/font_cjk_subset.h"
 
 #include "rg_i18n_en_us.c"
+#include "rg_i18n_zh_cn.c"
 
-uint8_t curr_font = 0;
-const int gui_font_count = FONT_COUNT;
-
-const lang_t *gui_lang[1] = {
+const lang_t *gui_lang[LANG_COUNT] = {
     &lang_en_us,
+    &lang_zh_cn,
 };
+const int gui_lang_count = LANG_COUNT;
 
 lang_t *curr_lang = (lang_t *)&lang_en_us;
-const int gui_lang_count = 1;
+static int curr_lang_idx = LANG_EN_US;
 
-static inline const uint8_t *active_font_ptr(void)
+const char *i18n_tr(txt_id_t id)
 {
-    return (const uint8_t *)font_cp1252_Sans_serif;
+    if ((unsigned)id >= (unsigned)TXT_COUNT)
+        return "";
+    const char *s = curr_lang->strings[id];
+    return s ? s : en_us_strings[id];
+}
+
+void i18n_set_language(int idx)
+{
+    if (idx < 0 || idx >= LANG_COUNT)
+        idx = LANG_EN_US;
+    curr_lang_idx = idx;
+    curr_lang = (lang_t *)gui_lang[idx];
+}
+
+int i18n_get_language(void)
+{
+    return curr_lang_idx;
+}
+
+/* ---------------------------------------------------------------------------
+ * Mixed ASCII + UTF-8 glyph engine
+ *   - Bytes < 0x80 use the Sans width/bitmap tables exactly as before (zero
+ *     overhead for English beyond one branch per character).
+ *   - Multi-byte UTF-8 sequences are decoded and looked up by binary search in
+ *     the sorted cjk_codepoints[] subset (<= ~10 compares per glyph).
+ * ------------------------------------------------------------------------- */
+
+static const uint8_t *const sans_font = (const uint8_t *)font_cp1252_Sans_serif;
+
+/* Decode one UTF-8 code point and advance *pp. Malformed input yields '?'. */
+static inline uint32_t utf8_next(const uint8_t **pp)
+{
+    const uint8_t *p = *pp;
+    uint32_t c = *p++;
+    if (c < 0x80u) {
+        *pp = p;
+        return c;
+    }
+    int extra;
+    if ((c & 0xE0u) == 0xC0u)      { c &= 0x1Fu; extra = 1; }
+    else if ((c & 0xF0u) == 0xE0u) { c &= 0x0Fu; extra = 2; }
+    else if ((c & 0xF8u) == 0xF0u) { c &= 0x07u; extra = 3; }
+    else { *pp = p; return '?'; }
+    while (extra--) {
+        if ((*p & 0xC0u) != 0x80u) { *pp = p; return '?'; }
+        c = (c << 6) | (*p++ & 0x3Fu);
+    }
+    *pp = p;
+    return c;
+}
+
+/* Returns glyph index in cjk_codepoints[], or -1 if not present */
+static int cjk_find(uint32_t cp)
+{
+    if (cp > 0xFFFFu || CJK_GLYPH_COUNT == 0)
+        return -1;
+    int lo = 0, hi = (int)CJK_GLYPH_COUNT - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) >> 1;
+        uint16_t v = cjk_codepoints[mid];
+        if (v == cp) return mid;
+        if (v < cp) lo = mid + 1;
+        else        hi = mid - 1;
+    }
+    return -1;
+}
+
+static inline int glyph_width(uint32_t cp)
+{
+    if (cp < 0x80u)
+        return sans_font[cp];
+    return CJK_GLYPH_ADV; /* found or missing-glyph box */
+}
+
+static void draw_sans_glyph(uint16_t *fb, int x, int y, uint8_t c, uint16_t color)
+{
+    int cw = sans_font[c];
+    if (cw <= 0) return;
+    int d_pos = (int)sans_font[c * 2 + 0x100] + ((int)sans_font[c * 2 + 0x101] << 8);
+    int line_bytes = (cw + 7) >> 3;
+    const uint8_t *glyph = &sans_font[0x300 + d_pos];
+    for (int gy = 0; gy < 12; gy++) {
+        int dy = y + gy;
+        if (dy >= GW_LCD_HEIGHT) break;
+        const uint8_t *gline = glyph + gy * line_bytes;
+        /* Byte-safe read (strict -mno-unaligned-access safe on Cortex-M7) */
+        uint32_t bits = gline[0];
+        if (line_bytes > 1) bits |= ((uint32_t)gline[1] << 8);
+        if (line_bytes > 2) bits |= ((uint32_t)gline[2] << 16);
+        uint16_t *row = &fb[dy * GW_LCD_WIDTH + x];
+        for (int gx = 0; gx < cw; gx++) {
+            if (bits & (1U << gx))
+                row[gx] = color;
+        }
+    }
+}
+
+static void draw_cjk_glyph(uint16_t *fb, int x, int y, uint32_t cp, uint16_t color)
+{
+    int gi = cjk_find(cp);
+    if (gi < 0) {
+        /* Missing glyph: hollow box so untranslated characters are obvious */
+        for (int gy = 2; gy <= 10 && (y + gy) < GW_LCD_HEIGHT; gy++) {
+            uint16_t *row = &fb[(y + gy) * GW_LCD_WIDTH + x];
+            if (gy == 2 || gy == 10) {
+                for (int gx = 1; gx <= 9; gx++) row[gx] = color;
+            } else {
+                row[1] = color;
+                row[9] = color;
+            }
+        }
+        return;
+    }
+    const uint8_t *bm = cjk_bitmaps[gi];
+    for (int gy = 0; gy < CJK_GLYPH_H; gy++) {
+        int dy = y + gy;
+        if (dy >= GW_LCD_HEIGHT) break;
+        uint16_t *row = &fb[dy * GW_LCD_WIDTH + x];
+        int bit = gy * CJK_GLYPH_W;
+        for (int gx = 0; gx < CJK_GLYPH_W; gx++, bit++) {
+            if (bm[bit >> 3] & (1u << (bit & 7)))
+                row[gx] = color;
+        }
+    }
 }
 
 int i18n_get_text_height(void)
@@ -42,10 +168,15 @@ int i18n_get_text_width(const char *text, const lang_t *lang)
     (void)lang;
     if (text == NULL || text[0] == 0)
         return 0;
-    const uint8_t *font = active_font_ptr();
     int ret = 0;
-    for (const uint8_t *p = (const uint8_t *)text; *p; p++)
-        ret += font[*p];
+    const uint8_t *p = (const uint8_t *)text;
+    while (*p) {
+        if (*p < 0x80u) {
+            ret += sans_font[*p++];
+        } else {
+            ret += glyph_width(utf8_next(&p));
+        }
+    }
     return ret;
 }
 
@@ -54,18 +185,18 @@ int i18n_get_text_lines(const char *text, const int fix_width, const lang_t *lan
     (void)lang;
     if (text == NULL || text[0] == 0)
         return 0;
-    const uint8_t *font = active_font_ptr();
     int w = 0;
     int lines = 1;
-    for (const uint8_t *p = (const uint8_t *)text; *p; p++) {
-        uint8_t c = *p;
+    const uint8_t *p = (const uint8_t *)text;
+    while (*p) {
+        uint32_t c = utf8_next(&p);
         if (c == '\r') {
             lines++;
         } else if (c == '\n') {
             w = 0;
             lines++;
         } else {
-            int cw = font[c];
+            int cw = glyph_width(c);
             if ((fix_width - w) < cw) {
                 w = 0;
                 lines++;
@@ -90,7 +221,6 @@ int i18n_draw_text_line(uint16_t x_pos, uint16_t y_pos, uint16_t width, const ch
         width = GW_LCD_WIDTH - x_pos;
 
     uint16_t *fb = lcd_get_active_buffer();
-    const uint8_t *font = active_font_ptr();
 
     /* Direct-to-LTDC background fill (zero DTCM scratch buffer) */
     if (!transparent) {
@@ -107,30 +237,16 @@ int i18n_draw_text_line(uint16_t x_pos, uint16_t y_pos, uint16_t width, const ch
     int limit_w = truncated ? (width > 7 ? width - 7 : 0) : width;
 
     int x_offset = 0;
-    for (const uint8_t *p = (const uint8_t *)text; *p; p++) {
-        uint8_t c1 = *p;
-        int cw = font[c1];
+    const uint8_t *p = (const uint8_t *)text;
+    while (*p) {
+        uint32_t c = utf8_next(&p);
+        int cw = glyph_width(c);
         if ((x_offset + cw) > limit_w)
             break;
-        if (cw > 0) {
-            int d_pos = (int)font[c1 * 2 + 0x100] + ((int)font[c1 * 2 + 0x101] << 8);
-            int line_bytes = (cw + 7) >> 3;
-            const uint8_t *glyph = &font[0x300 + d_pos];
-            for (int y = 0; y < font_height; y++) {
-                int dy = y_pos + y;
-                if (dy >= GW_LCD_HEIGHT) break;
-                const uint8_t *gline = glyph + y * line_bytes;
-                /* Byte-safe read (strict -mno-unaligned-access safe on Cortex-M7) */
-                uint32_t bits = gline[0];
-                if (line_bytes > 1) bits |= ((uint32_t)gline[1] << 8);
-                if (line_bytes > 2) bits |= ((uint32_t)gline[2] << 16);
-                uint16_t *row = &fb[dy * GW_LCD_WIDTH + x_pos + x_offset];
-                for (int x = 0; x < cw; x++) {
-                    if (bits & (1U << x))
-                        row[x] = color;
-                }
-            }
-        }
+        if (c < 0x80u)
+            draw_sans_glyph(fb, x_pos + x_offset, y_pos, (uint8_t)c, color);
+        else
+            draw_cjk_glyph(fb, x_pos + x_offset, y_pos, c, color);
         x_offset += cw;
     }
 
@@ -159,7 +275,6 @@ int i18n_draw_text(uint16_t x_pos, uint16_t y_pos, uint16_t width, uint16_t max_
     if (width > (GW_LCD_WIDTH - x_pos))
         width = GW_LCD_WIDTH - x_pos;
 
-    const uint8_t *font = active_font_ptr();
     char buffer[161];
     int height = 0;
 
@@ -168,16 +283,25 @@ int i18n_draw_text(uint16_t x_pos, uint16_t y_pos, uint16_t width, uint16_t max_
             break;
         int n = 0;
         int w = 0;
-        while (pos + n < text_len && n < 160) {
-            uint8_t c = (uint8_t)text[pos + n];
-            if (c == '\n') break;
-            int cw = font[c];
-            if ((width - w) < cw) break;
-            buffer[n++] = (char)c;
+        while (pos + n < text_len) {
+            const uint8_t *cp = (const uint8_t *)&text[pos + n];
+            if (*cp == '\n') break;
+            const uint8_t *next = cp;
+            uint32_t c = utf8_next(&next);
+            int clen = (int)(next - cp);
+            int cw = glyph_width(c);
+            if ((width - w) < cw || n + clen > 160) break;
+            memcpy(&buffer[n], cp, (size_t)clen);
+            n += clen;
             w += cw;
         }
         if (n == 0 && pos < text_len && text[pos] != '\n') {
-            buffer[n++] = text[pos];
+            /* Force progress with one whole (possibly multi-byte) character */
+            const uint8_t *cp = (const uint8_t *)&text[pos];
+            const uint8_t *next = cp;
+            (void)utf8_next(&next);
+            n = (int)(next - cp);
+            memcpy(buffer, cp, (size_t)n);
         }
         buffer[n] = '\0';
         height += i18n_draw_text_line(x_pos, y_pos + height, width, buffer, color, color_bg, transparent, lang);

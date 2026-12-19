@@ -59,8 +59,8 @@ void     odroid_settings_MainMenuCursor_set(uint16_t value);
 
 int8_t   odroid_settings_colors_get(void);
 void     odroid_settings_colors_set(int8_t colors);
-int8_t   odroid_settings_font_get(void);
-void     odroid_settings_font_set(int8_t font);
+int8_t   odroid_settings_language_get(void);
+void     odroid_settings_language_set(int8_t lang);
 
 /* Context-aware (per-ROM when ACTIVE_FILE != NULL, global in browser) */
 int8_t   odroid_settings_turbo_buttons_get(void);

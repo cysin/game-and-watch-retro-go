@@ -7,14 +7,21 @@
 
 #define ODROID_DIALOG_CHOICE_SEPARATOR {0x0F0F0F0E, "-", "-", -1, NULL}
 
-#define FONT_COUNT 1
-
-extern uint8_t curr_font;
-extern const int gui_font_count;
+/* Registered UI languages (index persisted in CONFIGFLASH) */
+#define LANG_EN_US 0
+#define LANG_ZH_CN 1
+#define LANG_COUNT 2
 
 extern lang_t *curr_lang;
-extern const lang_t *gui_lang[1];
+extern const lang_t *gui_lang[LANG_COUNT];
 extern const int gui_lang_count;
+
+/* Translation lookup: returns the active language's UTF-8 string (English fallback) */
+const char *i18n_tr(txt_id_t id);
+#define TR(id) i18n_tr(id)
+
+void i18n_set_language(int idx);
+int  i18n_get_language(void);
 
 int i18n_get_text_height(void);
 int i18n_get_text_width(const char *text, const lang_t *lang);

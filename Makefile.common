@@ -519,8 +519,13 @@ check-binary: $(BUILD_DIR)/$(TARGET).elf $(BUILD_DIR)/$(TARGET)_intflash.bin $(B
 		max_ext = $(EXTFLASH_SIZE) - $(EXTFLASH_OFFSET); \
 		assert len(eb) <= max_ext, f"extflash overflow: {len(eb)} > {max_ext}"; \
 		print(f"[ OK ] SP=0x{sp:08x} Reset=0x{rv:08x} intflash={len(b)}/{max_int} extflash={len(eb)}/{max_ext}")'
+	@$(PYTHON3) tools/i18n/gen_cjk_font.py --check
 	@$(MAKE) CheckDirtySubmodules
 .PHONY: check-binary
+
+check-i18n:
+	@$(PYTHON3) tools/i18n/gen_cjk_font.py --check
+.PHONY: check-i18n
 
 test:
 	$(MAKE) -C linux -f Makefile.cps1 clean test

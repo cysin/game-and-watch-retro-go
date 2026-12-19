@@ -25,6 +25,8 @@
 #define CONFIG_VERSION_13 13U
 #define CONFIG_VERSION    14U
 
+#define LANG_CFG_TAG      0xA0u  /* tags persistent_config_t.language so legacy font values read as English */
+
 #define CONFIG_ROM_SLOTS  ((ROM_COUNT) > 192 ? 192 : ((ROM_COUNT) > 0 ? (ROM_COUNT) : 1))
 
 typedef struct app_config {
@@ -62,7 +64,7 @@ typedef struct persistent_config {
     uint8_t  volume;
     uint8_t  font_size;
     uint8_t  colors;
-    uint8_t  font;
+    uint8_t  language;            /* UI language: LANG_CFG_TAG | index (legacy font byte; untagged = English) */
     uint8_t  turbo_buttons;       /* Global default: 0=Off, 1=A, 2=B, 3=A+B */
     uint8_t  turbo_interval;      /* Global default: 0=24Hz, 1=20Hz, 2=15Hz, 3=10Hz, 4=6Hz */
     uint8_t  nes_gametime_mode;   /* Global default: 0=Start/Sel, 1=Turbo A/B Hold */
@@ -102,7 +104,7 @@ static const persistent_config_t persistent_config_default = {
     .volume                 = ODROID_AUDIO_VOLUME_MAX / 2,
     .font_size              = 8,
     .colors                 = 0,
-    .font                   = 0,
+    .language               = LANG_CFG_TAG | LANG_EN_US,
     .turbo_buttons          = 0,
     .turbo_interval         = 2,   /* 15Hz (2f on / 2f off) */
     .nes_gametime_mode      = 1,   /* GAME/TIME = dedicated Turbo A/B Hold */
@@ -163,7 +165,6 @@ void odroid_settings_init(void)
         if (v10.backlight < ODROID_BACKLIGHT_LEVEL_COUNT) persistent_config_ram.backlight = v10.backlight;
         if (v10.volume <= ODROID_AUDIO_VOLUME_MAX)        persistent_config_ram.volume = v10.volume;
         if (v10.colors < gui_colors_count)                persistent_config_ram.colors = v10.colors;
-        if (v10.font < gui_font_count)                    persistent_config_ram.font = v10.font;
         if (v10.turbo_buttons <= 3)                       persistent_config_ram.turbo_buttons = v10.turbo_buttons;
         if (v10.turbo_interval <= 4)                      persistent_config_ram.turbo_interval = v10.turbo_interval;
         if (v10.nes_gametime_mode <= 1)                   persistent_config_ram.nes_gametime_mode = v10.nes_gametime_mode;
@@ -185,7 +186,7 @@ void odroid_settings_init(void)
         if (old_cfg.backlight < ODROID_BACKLIGHT_LEVEL_COUNT) persistent_config_ram.backlight = old_cfg.backlight;
         if (old_cfg.volume <= ODROID_AUDIO_VOLUME_MAX)        persistent_config_ram.volume = old_cfg.volume;
         if (old_cfg.colors < gui_colors_count)                persistent_config_ram.colors = old_cfg.colors;
-        if (old_cfg.font < gui_font_count)                    persistent_config_ram.font = old_cfg.font;
+        persistent_config_ram.language = old_cfg.language;
         if (old_cfg.turbo_buttons <= 3)                       persistent_config_ram.turbo_buttons = old_cfg.turbo_buttons;
         if (old_cfg.turbo_interval <= 4)                      persistent_config_ram.turbo_interval = old_cfg.turbo_interval;
         if (old_cfg.nes_gametime_mode <= 1)                   persistent_config_ram.nes_gametime_mode = old_cfg.nes_gametime_mode;
@@ -216,8 +217,7 @@ void odroid_settings_init(void)
     }
 
     curr_colors = (colors_t *)(&gui_colors[odroid_settings_colors_get()]);
-    curr_font   = (uint8_t)odroid_settings_font_get();
-    curr_lang   = (lang_t *)gui_lang[0];
+    i18n_set_language(odroid_settings_language_get());
 }
 
 void odroid_settings_commit(void)
@@ -352,18 +352,20 @@ void odroid_settings_colors_set(int8_t colors)
     persistent_config_ram.colors = (uint8_t)colors;
 }
 
-int8_t odroid_settings_font_get(void)
+int8_t odroid_settings_language_get(void)
 {
-    if (persistent_config_ram.font >= gui_font_count)
-        persistent_config_ram.font = 0;
-    return (int8_t)persistent_config_ram.font;
+    uint8_t v = persistent_config_ram.language;
+    /* Legacy configs stored a font index (0/1) here: anything untagged means English */
+    if ((v & 0xF0u) != LANG_CFG_TAG)
+        return LANG_EN_US;
+    v &= 0x0Fu;
+    return (v < (uint8_t)gui_lang_count) ? (int8_t)v : LANG_EN_US;
 }
 
-void odroid_settings_font_set(int8_t font)
+void odroid_settings_language_set(int8_t lang)
 {
-    if (font < 0) font = 0;
-    else if (font >= gui_font_count) font = (int8_t)(gui_font_count - 1);
-    persistent_config_ram.font = (uint8_t)font;
+    if (lang < 0 || lang >= gui_lang_count) lang = LANG_EN_US;
+    persistent_config_ram.language = (uint8_t)(LANG_CFG_TAG | (uint8_t)lang);
 }
 
 /* ---------------- Context-aware (per-ROM in-game / global in menu) ---------------- */

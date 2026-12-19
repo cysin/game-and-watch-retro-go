@@ -215,7 +215,9 @@ static inline uint16_t dsp_dir_entry(uint8_t srcn, bool loop)
     return (uint16_t)(g_aram[a] | ((uint16_t)g_aram[(uint16_t)(a + 1u)] << 8));
 }
 
-SNES_ITCM static void dsp_step_envelope_cnt(snes_dsp_voice_t *v, const uint8_t *vr, uint32_t cnt)
+/* Runs from cached AXI RAM_EMU (not ITCM): called in 8 short per-frame slices,
+ * so I-cache keeps it hot while freeing ~6 KB ITCM for the 65816/PPU/SPC700 cores. */
+static void dsp_step_envelope_cnt(snes_dsp_voice_t *v, const uint8_t *vr, uint32_t cnt)
 {
     int32_t env = v->env;
     if (v->env_mode == ENV_RELEASE) {
@@ -522,7 +524,8 @@ SNES_NOINLINE static uint32_t dsp_advance_brr(snes_dsp_voice_t *v, const uint8_t
     return ipos;
 }
 
-SNES_ITCM void snes_dsp_render(int16_t *out, uint32_t count)
+/* Cached AXI RAM_EMU (see dsp_step_envelope_cnt): 8 slices/frame, I-cache resident */
+void snes_dsp_render(int16_t *out, uint32_t count)
 {
     if (count == 0u) return;
     bool muted = (g_dsp.muted != 0u) || (out == NULL);

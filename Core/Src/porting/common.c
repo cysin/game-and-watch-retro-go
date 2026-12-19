@@ -665,14 +665,14 @@ bool common_power_check_idle(bool has_input, bool allow_ingame_sleep) {
 bool common_emu_power_profile_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat) {
     (void)repeat;
     if (ACTIVE_FILE != NULL) {
-        static const char * const ov_labels[4] = { "Global", "Auto Eco", "Max Batt", "Perf 280M" };
+        const char * const ov_labels[4] = { TR(TXT_PWR_GLOBAL), TR(TXT_PWR_AUTO_ECO), TR(TXT_PWR_MAX_BATT), TR(TXT_PWR_PERF) };
         uint8_t ov = odroid_settings_rom_power_override_get(ACTIVE_FILE->id);
         if (event == ODROID_DIALOG_NEXT)      ov = (uint8_t)((ov + 1u) % 4u);
         else if (event == ODROID_DIALOG_PREV) ov = (uint8_t)((ov + 3u) % 4u);
         odroid_settings_rom_power_override_set(ACTIVE_FILE->id, ov);
         strcpy(option->value, ov_labels[ov]);
     } else {
-        static const char * const labels[3] = { "Auto Eco", "Max Batt", "Perf 280M" };
+        const char * const labels[3] = { TR(TXT_PWR_AUTO_ECO), TR(TXT_PWR_MAX_BATT), TR(TXT_PWR_PERF) };
         uint8_t p = odroid_settings_power_profile_get();
         if (event == ODROID_DIALOG_NEXT)      p = (uint8_t)((p + 1u) % 3u);
         else if (event == ODROID_DIALOG_PREV) p = (uint8_t)((p + 2u) % 3u);
@@ -802,7 +802,7 @@ void common_ingame_overlay(void) {
         njemu_ui_draw_card(6, 216, 308, 18, curr_colors->surface_c, curr_colors->sel_c, true);
         njemu_ui_fill_rect(7, 217, 3, 16, curr_colors->sel_c);
         i18n_draw_text_line(14, 219, 294,
-                            "A:Save  B:Load  U/D:Bri  L/R:Vol  S/S:Turbo",
+                            TR(TXT_PAUSE_LEGEND),
                             curr_colors->sel_fg_c, curr_colors->surface_c, 1, curr_lang);
     }
 
@@ -813,38 +813,38 @@ void common_ingame_overlay(void) {
         case INGAME_OVERLAY_VOLUME:
             level = odroid_audio_volume_get();
             if (level == 0) {
-                draw_ingame_toast_capsule("VOL", "MUTE", 0, ODROID_AUDIO_VOLUME_MAX, C_ORANGE);
+                draw_ingame_toast_capsule(TR(TXT_TOAST_VOL), TR(TXT_MUTE), 0, ODROID_AUDIO_VOLUME_MAX, C_ORANGE);
             } else {
                 snprintf(vbuf, sizeof(vbuf), "%d/%d", level, ODROID_AUDIO_VOLUME_MAX);
-                draw_ingame_toast_capsule("VOL", vbuf, level, ODROID_AUDIO_VOLUME_MAX, curr_colors->sel_c);
+                draw_ingame_toast_capsule(TR(TXT_TOAST_VOL), vbuf, level, ODROID_AUDIO_VOLUME_MAX, curr_colors->sel_c);
             }
             break;
         case INGAME_OVERLAY_BRIGHTNESS:
             level = odroid_display_get_backlight();
             snprintf(vbuf, sizeof(vbuf), "%d/%d", level + 1, ODROID_BACKLIGHT_LEVEL_COUNT);
-            draw_ingame_toast_capsule("BRI", vbuf, level, ODROID_BACKLIGHT_LEVEL_COUNT - 1, curr_colors->sel_c);
+            draw_ingame_toast_capsule(TR(TXT_TOAST_BRI), vbuf, level, ODROID_BACKLIGHT_LEVEL_COUNT - 1, curr_colors->sel_c);
             break;
         case INGAME_OVERLAY_LOAD:
-            draw_ingame_toast_capsule("State Loaded", NULL, -1, 0, curr_colors->sel_c);
+            draw_ingame_toast_capsule(TR(TXT_STATE_LOADED), NULL, -1, 0, curr_colors->sel_c);
             break;
         case INGAME_OVERLAY_SAVE:
-            draw_ingame_toast_capsule("State Saved", NULL, -1, 0, curr_colors->badge_s_c);
+            draw_ingame_toast_capsule(TR(TXT_STATE_SAVED), NULL, -1, 0, curr_colors->badge_s_c);
             break;
         case INGAME_OVERLAY_SC:
-            draw_ingame_toast_capsule("Screenshot Saved", NULL, -1, 0, curr_colors->sel_c);
+            draw_ingame_toast_capsule(TR(TXT_SCREENSHOT_SAVED), NULL, -1, 0, curr_colors->sel_c);
             break;
         case INGAME_OVERLAY_BUTTON_A:
             turbo_key = odroid_settings_turbo_buttons_get();
-            draw_ingame_toast_capsule("Turbo A", (turbo_key & 1) ? "ON" : "OFF", -1, 0,
+            draw_ingame_toast_capsule(TR(TXT_TURBO_A), (turbo_key & 1) ? TR(TXT_ON_UP) : TR(TXT_OFF_UP), -1, 0,
                                       (turbo_key & 1) ? curr_colors->badge_s_c : curr_colors->dis_c);
             break;
         case INGAME_OVERLAY_BUTTON_B:
             turbo_key = odroid_settings_turbo_buttons_get();
-            draw_ingame_toast_capsule("Turbo B", (turbo_key & 2) ? "ON" : "OFF", -1, 0,
+            draw_ingame_toast_capsule(TR(TXT_TURBO_B), (turbo_key & 2) ? TR(TXT_ON_UP) : TR(TXT_OFF_UP), -1, 0,
                                       (turbo_key & 2) ? curr_colors->badge_s_c : curr_colors->dis_c);
             break;
         case INGAME_OVERLAY_NO_STATE:
-            draw_ingame_toast_capsule("No Saved State", NULL, -1, 0, C_ORANGE);
+            draw_ingame_toast_capsule(TR(TXT_NO_SAVED_STATE), NULL, -1, 0, C_ORANGE);
             break;
     }
 }

@@ -2,7 +2,7 @@
 
 > **Last Updated**: 2026-12-19  
 > **Primary Repository**: `/home/star/work/game_watch/game-and-watch-retro-go` (also mirrored at workspace root `/home/star/work/game_watch/handoff.md`)  
-> **Git Branch**: `zelda-fc-cps1` | **Status**: Console regional naming toggle (`NES/SNES/GEN` ↔ `FC/SFC/MD`) + Control Hub `SYSTEM` email footer flashed, verified, committed & pushed  
+> **Git Branch**: `zelda-fc-cps1` | **Status**: Simplified Chinese UI + extensible translation table + SNES ITCM clean-build fix flashed, verified, committed & pushed  
 > **Hardware**: Nintendo Game & Watch: The Legend of Zelda (`STM32H7B0VBT6` Cortex-M7 @ 280 MHz, **upgraded 64 MB Macronix `MX25U51245GZ4I00` OSPI Flash**)  
 > **Active Emulators (5 Systems, 33 Games)**: **NES** · **Capcom CPS-1** · **SNK Neo Geo MVS** · **Super NES** · **Sega Genesis**  
 > **OS Shell**: **CHRONO OS** — 100% original handheld OS (custom horology hourglass logo, Home Launcher, Split Physical Cartridge Library, Dual-Pane Control Hub, Two-Column In-Game Action Deck, Watch Mode, Visual Zelda G&W Keymap, Bottom-Center Capsule Toasts).
@@ -12,7 +12,13 @@
 ## 1. Current State & Immediate Next Steps (READ FIRST!)
 
 ### Committed & Real-Hardware Flashed State (2026-12-19)
-The tip of `zelda-fc-cps1` inside `/home/star/work/game_watch/game-and-watch-retro-go` includes the complete **CHRONO OS** overhaul (`2571c86a`), SNES Mode 1 priority + horology UI/UX unification (`0c7355f3`), Genesis/SNES 60 FPS VBlank timing & launch debounce (`49b3d4c9`), and today's regional console naming & branding update:
+The tip of `zelda-fc-cps1` inside `/home/star/work/game_watch/game-and-watch-retro-go` includes the complete **CHRONO OS** overhaul (`2571c86a`), SNES Mode 1 priority + horology UI/UX unification (`0c7355f3`), Genesis/SNES 60 FPS VBlank timing & launch debounce (`49b3d4c9`), regional console naming (`1c1467ae`), and today's Simplified Chinese localization:
+- **2026-12-19 Pass 2 — Simplified Chinese UI & Extensible Translation Table**:
+  - **Translation table (`rg_i18n_strings.h`, `rg_i18n_lang.h`, `rg_i18n.h`, `i18n/rg_i18n_en_us.c`, `i18n/rg_i18n_zh_cn.c`)**: All 254 user-visible UI strings live in one X-macro table (`X(TXT_ID, "English")`); code uses `TR(TXT_ID)` (418 literals replaced across `chrono_os.c`, `rg_ui_njemu.c`, `rg_emulators.c`, `rg_main.c`, `common.c`, `odroid_overlay.c`). Each language is one `const char * const <code>_strings[TXT_COUNT]` file with designated initializers; missing entries fall back to English. printf specifiers must match English. Legacy 97-field `lang_t` replaced by `{code, name, strings}`.
+  - **To add a language**: copy `rg_i18n_zh_cn.c`, register it in `gui_lang[]` + `LANG_COUNT` (`rg_i18n.h`/`rg_i18n.c`), then run `python3 tools/i18n/gen_cjk_font.py --ttf <fusion-pixel-12px-proportional-zh_hans.ttf>` (Fusion Pixel Font, SIL OFL 1.1 — `tools/i18n/fonts/OFL.txt`; TTF not committed, download from github.com/TakWolf/fusion-pixel-font releases).
+  - **Mixed UTF-8 renderer (`i18n/rg_i18n.c`)**: ASCII keeps the original 1-bit `Sans` font unchanged; multi-byte UTF-8 is decoded and binary-searched in a generated 12x12 1-bit glyph subset (`fonts/font_cjk_subset.h`, 282 glyphs = 5.6 KB, Bank 2). Missing glyphs draw a hollow box. `make check-binary` (and `make check-i18n`) runs `gen_cjk_font.py --check` and fails if any translated character lacks a glyph.
+  - **Language setting**: Control Hub -> `DISPLAY` row 3 `Language` (`English` / `简体中文`), applied live. Stored in the former `font` byte as `LANG_CFG_TAG (0xA0) | index` so legacy font values read as English; `CONFIG_VERSION = 14` unchanged. Game titles and console names intentionally stay English.
+  - **SNES ITCM clean-build fix (`snes_core/snes_dsp.c`)**: A clean build of the previous tip overflowed `itcm_snes` by 664 B (previous flashes linked stale, smaller objects). Moved `snes_dsp_render` + `dsp_step_envelope_cnt` (~6 KB, 8 slices/frame) from ITCM to cached AXI `RAM_EMU`; `itcm_snes` now `60,152 B` (5,384 B free). `make -C linux -f Makefile.snes test` passes 100%.
 - **2026-12-19 Console Regional Naming Toggle & SYSTEM Footer**:
   - **Live Western ↔ Asian Console Naming (`odroid_settings.{h,c}`, `rg_ui_njemu.c`, `chrono_os.c`, `rg_emulators.c`, `main_nes_fceu.c`, `main_snes.c`, `main_gen.c`)**: Added `Console Names` (`< NES/SNES/GEN >` ↔ `< FC/SFC/MD >`) in Control Hub -> `DISPLAY` (row 3), persisted in the 2nd natural padding byte (`console_region_jp`) of `persistent_config_t` with zero impact to `CONFIG_VERSION = 14` saves/settings (`offsetof(startup_file) == 24` statically asserted). Dynamically switches full names (`FAMICOM` / `SUPER FAMICOM` / `MEGA DRIVE` vs `NINTENDO NES` / `SUPER NES` / `SEGA GENESIS`), short tags (`FC`/`SFC`/`MD` vs `NES`/`SNES`/`GEN`), Keymap headers/callouts (`FC A`/`FC B`), Cartridge Info, Pause telemetry, and in-game Perf HUD across the entire OS.
   - **Control Hub `SYSTEM` Footer (`chrono_os.c`)**: Replaced the git hash footer inside the `SYSTEM` card with `CHRONO OS 64M | blueflycn@gmail.com` (`198 px` wide, cleanly centered with zero truncation).
@@ -36,7 +42,7 @@ The tip of `zelda-fc-cps1` inside `/home/star/work/game_watch/game-and-watch-ret
 - **Verification Status**:
   - ✅ Committed & pushed on `origin/zelda-fc-cps1` (clean working tree, `fceumm-go` submodule 100% clean).
   - ✅ Compiles cleanly with **0 warnings** using system `/usr/bin/arm-none-eabi-gcc` (14.1.0) for 64 MB Dual-Boot Bank 2.
-  - ✅ `make check-binary` passes: `[ OK ] SP=0x20020000 Reset=0x0811e11d intflash=151320/262144 extflash=60930192/62914560`.
+  - ✅ `make check-binary` passes: `[ OK ] SP=0x20020000 Reset=0x0811e64d intflash=162300/262144 extflash=60934888/62914560` + `[ I18N ] OK: 282 non-ASCII glyphs covered`.
   - ✅ Host `Makefile.gen` + `Makefile.snes` regression suites + 1:1 PNG UI previews verified with zero collisions and 0 non-ASCII UI strings.
   - ✅ **Flashed & zero-diff verified (`0it`)** on the physical Zelda Game & Watch!
 
@@ -118,12 +124,12 @@ All CHRONO OS code & procedural art lives in **Bank 2 IntFlash** (`0 bytes` adde
 
 | Region | Used | Capacity | Free | Notes |
 | :--- | ---: | ---: | ---: | :--- |
-| **`flash` (Bank 2 IntFlash)** | **`151,320 B`** | `262,144 B` | **`110,824 B`** | Includes entire CHRONO OS (all logos, cartridges, Home, Library, Control Hub, Action Deck, Watch, Keymap, unified keycaps, single crisp `Sans` font, Western/Asian console naming) |
-| **`extflash` (OSPI @ +4 MB)** | **`60,930,192 B`** | `61,026,304 B` | **`96,112 B`** | Keep all UI assets in Bank 2 IntFlash! |
+| **`flash` (Bank 2 IntFlash)** | **`162,300 B`** | `262,144 B` | **`99,844 B`** | Includes entire CHRONO OS (all logos, cartridges, Home, Library, Control Hub, Action Deck, Watch, Keymap, unified keycaps, `Sans` font, EN/ZH translation tables + 5.6 KB CJK glyph subset) |
+| **`extflash` (OSPI @ +4 MB)** | **`60,934,888 B`** | `61,026,304 B` | **`91,416 B`** | Keep all UI assets in Bank 2 IntFlash! |
 | **`saveflash`** | `1,884,160 B` | `1,884,160 B` | `0 B` | Unified per-game savestate slots |
 | **`dtcram` (0-wait DTCM)** | **`91,856 B`** | `131,072 B` | **`39,216 B`** | Shared with `dtcm_gen` (`23,296 / 40,960 B`) |
 | **`ram_uc` (LTDC FB x2)** | `307,200 B` | `307,200 B` | `0 B` | Two 320×240 RGB565 framebuffers |
-| **`itcm_nes` / `cps1` / `mvs` / `snes` / `gen`** | `46,288` / `63,976` / `63,480` / `65,072` / `62,600 B` | `65,536 B` | `19.2K` / `1.5K` / `2.0K` / `464 B` / `2.9K` | Mutually exclusive overlays loaded into ITCM on game launch (`itcm_snes` has only 464 B free — watch carefully!) |
+| **`itcm_nes` / `cps1` / `mvs` / `snes` / `gen`** | `47,008` / `64,056` / `63,656` / `60,152` / `62,744 B` | `65,536 B` | `18.5K` / `1.4K` / `1.9K` / `5.4K` / `2.8K` | Mutually exclusive overlays loaded into ITCM on game launch (always verify with a CLEAN build — stale objects can hide overflows!) |
 | **`ram_emu_*` (AXI SRAM)** | NES `100K` · CPS1 `355K` · MVS `188K` · SNES `674K` · GEN `635K` | `741,376 B` | `640K` · `385K` · `553K` · `67K` · `106K` | Mutually exclusive overlays loaded on game launch |
 | **`ahbram` / `sram4`** | `88,320 B` / `32,768 B` | `131,072 B` / `32,768 B` | `42,752 B` / `0 B` | SAI audio DMA + scratch |
 
