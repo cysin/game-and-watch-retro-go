@@ -1099,7 +1099,7 @@ typedef enum {
 static int hub_row_count(int cat)
 {
     switch (cat) {
-    case HUB_CAT_DISPLAY: return 5;
+    case HUB_CAT_DISPLAY: return 6;
     case HUB_CAT_POWER:   return 5;
     case HUB_CAT_CLOCK:   return 7;
     case HUB_CAT_SYSTEM:  return 6;
@@ -1231,11 +1231,15 @@ void chrono_draw_control_hub_frame(int cat_idx, int row_idx, const chrono_hw_inf
                 is_theme = true;
                 break;
             case 3:
+                strcpy(lbl, "Console Names");
+                strcpy(val, odroid_settings_console_region_jp_get() ? "< FC/SFC/MD >" : "< NES/SNES/GEN >");
+                break;
+            case 4:
                 strcpy(lbl, "Battery HUD");
                 strcpy(val, odroid_settings_battery_hud_get() ? "< On >" : "< Off >");
                 if (odroid_settings_battery_hud_get()) vcol = badge_s_c;
                 break;
-            case 4: {
+            case 5: {
                 uint8_t sp = odroid_settings_turbo_interval_get();
                 if (sp > 4) sp = 2;
                 strcpy(lbl, "Turbo Speed");
@@ -1340,12 +1344,11 @@ void chrono_draw_control_hub_frame(int cat_idx, int row_idx, const chrono_hw_inf
         }
     }
 
-    /* Footer inside SYSTEM card: CHRONO OS version tag */
+    /* Footer inside SYSTEM card: CHRONO OS 64M + author contact */
     if (cat_idx == HUB_CAT_SYSTEM) {
-        char ver[48];
-        snprintf(ver, sizeof(ver), "CHRONO OS 64M | %s", (hw && hw->git_hash[0]) ? hw->git_hash : "Dual-Boot");
         njemu_ui_fill_rect(px + 6, py + ph - 20, pw - 12, 1, border_c);
-        i18n_draw_text_line(px + 10, (uint16_t)(py + ph - 16), pw - 20, ver, dis_c, surface_c, 1, curr_lang);
+        i18n_draw_text_line(px + 10, (uint16_t)(py + ph - 16), pw - 18,
+                            "CHRONO OS 64M | blueflycn@gmail.com", dis_c, surface_c, 1, curr_lang);
     }
 
     /* 4. Unified 22px Hardware Keycap Hint Bar (y = 218..239) */
@@ -1519,9 +1522,12 @@ void chrono_show_control_hub(void_callback_t bg_repaint)
                 curr_colors = (colors_t *)&gui_colors[c];
                 cfg_dirty = true;
             } else if (s_hub_row == 3) {
-                odroid_settings_battery_hud_set(!odroid_settings_battery_hud_get());
+                odroid_settings_console_region_jp_set(!odroid_settings_console_region_jp_get());
                 cfg_dirty = true;
             } else if (s_hub_row == 4) {
+                odroid_settings_battery_hud_set(!odroid_settings_battery_hud_get());
+                cfg_dirty = true;
+            } else if (s_hub_row == 5) {
                 uint8_t sp = odroid_settings_turbo_interval_get();
                 sp = (uint8_t)((sp + (dir < 0 ? 4u : 1u)) % 5u);
                 odroid_settings_turbo_interval_set(sp);

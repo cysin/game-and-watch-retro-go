@@ -481,24 +481,26 @@ ui_icon_id_t njemu_emu_icon_id(emu_id_t emu_id)
 
 const char *njemu_emu_full_name(emu_id_t emu_id)
 {
+    bool jp = odroid_settings_console_region_jp_get();
     switch (emu_id) {
-    case EMU_ID_NES:  return "NINTENDO NES";
+    case EMU_ID_NES:  return jp ? "FAMICOM" : "NINTENDO NES";
     case EMU_ID_CPS1: return "CAPCOM CPS-1";
     case EMU_ID_MVS:  return "NEO GEO MVS";
-    case EMU_ID_SNES: return "SUPER NES";
-    case EMU_ID_GEN:  return "SEGA GENESIS";
+    case EMU_ID_SNES: return jp ? "SUPER FAMICOM" : "SUPER NES";
+    case EMU_ID_GEN:  return jp ? "MEGA DRIVE" : "SEGA GENESIS";
     default:          return "FAVORITES";
     }
 }
 
 const char *njemu_emu_short_tag(emu_id_t emu_id)
 {
+    bool jp = odroid_settings_console_region_jp_get();
     switch (emu_id) {
-    case EMU_ID_NES:  return "NES";
+    case EMU_ID_NES:  return jp ? "FC" : "NES";
     case EMU_ID_CPS1: return "CPS1";
     case EMU_ID_MVS:  return "MVS";
-    case EMU_ID_SNES: return "SNES";
-    case EMU_ID_GEN:  return "GEN";
+    case EMU_ID_SNES: return jp ? "SFC" : "SNES";
+    case EMU_ID_GEN:  return jp ? "MD" : "GEN";
     default:          return "*";
     }
 }
@@ -839,8 +841,8 @@ void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id)
         };
         uint8_t pr = overlay_live ? (gen_fe_get_preset() & 3u)
                                   : (prc_valid ? ((prc->video_cfg >> 2) & 3u) : 0u);
-        snprintf(title, sizeof(title), "SEGA GENESIS  [%s]", pr_names[pr]);
-        lcd_tag = "GENESIS";
+        snprintf(title, sizeof(title), "%s  [%s]", njemu_emu_full_name(EMU_ID_GEN), pr_names[pr]);
+        lcd_tag = odroid_settings_console_region_jp_get() ? "MD" : "GENESIS";
         r_b = map[pr][0]; r_a = map[pr][1]; r_sel = map[pr][2];
         r_sta = map[pr][3]; r_game = map[pr][4]; r_time = map[pr][5];
     } else if (emu_id == EMU_ID_SNES) {
@@ -853,8 +855,8 @@ void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id)
         };
         uint8_t pr = overlay_live ? (snes_fe_get_preset() & 3u)
                                   : (prc_valid ? ((prc->video_cfg >> 2) & 3u) : 0u);
-        snprintf(title, sizeof(title), "SUPER NES  [%s]", pr_names[pr]);
-        lcd_tag = "SNES";
+        snprintf(title, sizeof(title), "%s  [%s]", njemu_emu_full_name(EMU_ID_SNES), pr_names[pr]);
+        lcd_tag = njemu_emu_short_tag(EMU_ID_SNES);
         r_b = map[pr][0]; r_a = map[pr][1]; r_sel = map[pr][2];
         r_sta = map[pr][3]; r_game = map[pr][4]; r_time = map[pr][5];
     } else if (emu_id == EMU_ID_MVS) {
@@ -901,10 +903,11 @@ void njemu_draw_help_overlay_frame(bool in_game, emu_id_t emu_id)
         bool gt = overlay_live ? (odroid_settings_nes_gametime_mode_get() != 0)
                                : (prc_valid ? (((prc->turbo_cfg >> 5) & 3u) != 0u)
                                             : (odroid_settings_nes_gametime_mode_get() != 0));
-        snprintf(title, sizeof(title), "NINTENDO NES  [Gamepad]");
-        lcd_tag = "NES";
-        r_b = sw ? "NES A" : "NES B";
-        r_a = sw ? "NES B" : "NES A";
+        bool jp = odroid_settings_console_region_jp_get();
+        snprintf(title, sizeof(title), "%s  [Gamepad]", njemu_emu_full_name(EMU_ID_NES));
+        lcd_tag = njemu_emu_short_tag(EMU_ID_NES);
+        r_b = sw ? (jp ? "FC A" : "NES A") : (jp ? "FC B" : "NES B");
+        r_a = sw ? (jp ? "FC B" : "NES B") : (jp ? "FC A" : "NES A");
         r_sel = "Select"; r_sta = "Start";
         r_game = gt ? "Turbo A" : "Start";
         r_time = gt ? "Turbo B" : "Select";

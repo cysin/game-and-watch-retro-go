@@ -92,6 +92,8 @@ uint8_t  odroid_settings_ingame_sleep_get(void);
 void     odroid_settings_ingame_sleep_set(uint8_t mode);
 bool     odroid_settings_battery_hud_get(void);
 void     odroid_settings_battery_hud_set(bool enable);
+bool     odroid_settings_console_region_jp_get(void);
+void     odroid_settings_console_region_jp_set(bool jp);
 
 /* Per-ROM configuration (v11 CONFIGFLASH) */
 rom_config_t *odroid_settings_rom_get(uint32_t rom_id);

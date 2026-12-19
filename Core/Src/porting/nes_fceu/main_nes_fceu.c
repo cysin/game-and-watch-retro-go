@@ -967,7 +967,8 @@ int app_main_nes_fceu(uint8_t load_state, uint8_t start_paused, uint8_t save_slo
                     const char *aud = nes_sound_muted_state ? "MUTE" :
                                       (nes_active_rate == NES_FREQUENCY_48K ? "48k" :
                                        (nes_active_rate == NES_FREQUENCY_24K ? "24k" : "18k"));
-                    snprintf(nes_hud_buf, sizeof(nes_hud_buf), "NES %uM V%u C:%u%% W:%u%% %s",
+                    snprintf(nes_hud_buf, sizeof(nes_hud_buf), "%s %uM V%u C:%u%% W:%u%% %s",
+                             odroid_settings_console_region_jp_get() ? "FC" : "NES",
                              (unsigned)power_get_sysclk_mhz(),
                              (unsigned)power_get_vos_level(),
                              (unsigned)common_emu_dvfs_get_busy_pct(),

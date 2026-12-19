@@ -75,6 +75,7 @@ typedef struct persistent_config {
     bool     debug_clock_always_on;
     bool     multisync_debug;
     uint8_t  battery_hud_off;     /* Uses natural padding byte before startup_file: 0=On (default), 1=Off */
+    uint8_t  console_region_jp;   /* Uses 2nd padding byte before startup_file: 0=NES/SNES/GEN, 1=FC/SFC/MD */
 
     void    *startup_file;
 
@@ -114,6 +115,7 @@ static const persistent_config_t persistent_config_default = {
     .debug_clock_always_on  = false,
     .multisync_debug        = false,
     .battery_hud_off        = 0,   /* In-game Battery HUD ON by default */
+    .console_region_jp      = 0,   /* Western console names (NES/SNES/GEN) by default */
     .startup_file           = NULL,
     .main_menu_timeout_s    = 60 * 10,
     .main_menu_selected_tab = 0,
@@ -554,6 +556,16 @@ bool odroid_settings_battery_hud_get(void)
 void odroid_settings_battery_hud_set(bool enable)
 {
     persistent_config_ram.battery_hud_off = enable ? 0u : 1u;
+}
+
+bool odroid_settings_console_region_jp_get(void)
+{
+    return persistent_config_ram.console_region_jp != 0u;
+}
+
+void odroid_settings_console_region_jp_set(bool jp)
+{
+    persistent_config_ram.console_region_jp = jp ? 1u : 0u;
 }
 
 int32_t odroid_settings_FontSize_get(void) { return persistent_config_ram.font_size; }

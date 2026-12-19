@@ -248,7 +248,8 @@ static void draw_gen_perf_hud(bool muted)
     static char hud[44];
     static uint8_t hud_tick = 0;
     if ((hud_tick++ & 7u) == 0u || hud[0] == '\0') {
-        snprintf(hud, sizeof(hud), "GEN %uM V%u C:%u%% W:%u%% %s",
+        snprintf(hud, sizeof(hud), "%s %uM V%u C:%u%% W:%u%% %s",
+                 odroid_settings_console_region_jp_get() ? "MD" : "GEN",
                  (unsigned)power_get_sysclk_mhz(),
                  (unsigned)power_get_vos_level(),
                  (unsigned)common_emu_dvfs_get_busy_pct(),

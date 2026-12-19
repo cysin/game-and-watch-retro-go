@@ -422,8 +422,11 @@ void emulator_show_file_info_ex(retro_emulator_file_t *file, void (*repaint)(voi
     char save_value[28];
 
     const emu_driver_t *drv = emu_driver_for_file(file);
+    emu_id_t eid = emu_id_for_file(file);
     snprintf(filename_value, sizeof(filename_value), "%.63s", file->name);
-    snprintf(sys_value, sizeof(sys_value), "%s (.%s)", drv ? drv->short_name : "?", file->ext);
+    snprintf(sys_value, sizeof(sys_value), "%s (.%s)",
+             (eid != EMU_ID_UNKNOWN) ? njemu_emu_short_tag(eid) : (drv ? drv->short_name : "?"),
+             file->ext);
     snprintf(size_value, sizeof(size_value), "%lu KB", (unsigned long)(file->size / 1024u));
     if (emu_file_has_save(file)) {
         rg_rtc_format_packed(odroid_settings_rom_save_time_get(file->id), save_value, sizeof(save_value));

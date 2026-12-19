@@ -1,8 +1,8 @@
 # Project Handoff — CHRONO OS (64 MB Dual-Boot Game & Watch Zelda)
 
-> **Last Updated**: 2026-12-17  
+> **Last Updated**: 2026-12-19  
 > **Primary Repository**: `/home/star/work/game_watch/game-and-watch-retro-go` (also mirrored at workspace root `/home/star/work/game_watch/handoff.md`)  
-> **Git Branch**: `zelda-fc-cps1` | **Status**: Genesis & SNES 60 FPS VBlank fix + launch input debounce + unified CHRONO OS keycaps/cartridges/single Sans font flashed, verified, committed & pushed  
+> **Git Branch**: `zelda-fc-cps1` | **Status**: Console regional naming toggle (`NES/SNES/GEN` ↔ `FC/SFC/MD`) + Control Hub `SYSTEM` email footer flashed, verified, committed & pushed  
 > **Hardware**: Nintendo Game & Watch: The Legend of Zelda (`STM32H7B0VBT6` Cortex-M7 @ 280 MHz, **upgraded 64 MB Macronix `MX25U51245GZ4I00` OSPI Flash**)  
 > **Active Emulators (5 Systems, 33 Games)**: **NES** · **Capcom CPS-1** · **SNK Neo Geo MVS** · **Super NES** · **Sega Genesis**  
 > **OS Shell**: **CHRONO OS** — 100% original handheld OS (custom horology hourglass logo, Home Launcher, Split Physical Cartridge Library, Dual-Pane Control Hub, Two-Column In-Game Action Deck, Watch Mode, Visual Zelda G&W Keymap, Bottom-Center Capsule Toasts).
@@ -11,8 +11,11 @@
 
 ## 1. Current State & Immediate Next Steps (READ FIRST!)
 
-### Committed & Real-Hardware Flashed State (2026-12-17)
-The tip of `zelda-fc-cps1` inside `/home/star/work/game_watch/game-and-watch-retro-go` includes the complete **CHRONO OS** overhaul (`2571c86a`), SNES Mode 1 priority + horology UI/UX unification (`0c7355f3`), and today's real-hardware gameplay timing, input, and UI polish pass:
+### Committed & Real-Hardware Flashed State (2026-12-19)
+The tip of `zelda-fc-cps1` inside `/home/star/work/game_watch/game-and-watch-retro-go` includes the complete **CHRONO OS** overhaul (`2571c86a`), SNES Mode 1 priority + horology UI/UX unification (`0c7355f3`), Genesis/SNES 60 FPS VBlank timing & launch debounce (`49b3d4c9`), and today's regional console naming & branding update:
+- **2026-12-19 Console Regional Naming Toggle & SYSTEM Footer**:
+  - **Live Western ↔ Asian Console Naming (`odroid_settings.{h,c}`, `rg_ui_njemu.c`, `chrono_os.c`, `rg_emulators.c`, `main_nes_fceu.c`, `main_snes.c`, `main_gen.c`)**: Added `Console Names` (`< NES/SNES/GEN >` ↔ `< FC/SFC/MD >`) in Control Hub -> `DISPLAY` (row 3), persisted in the 2nd natural padding byte (`console_region_jp`) of `persistent_config_t` with zero impact to `CONFIG_VERSION = 14` saves/settings (`offsetof(startup_file) == 24` statically asserted). Dynamically switches full names (`FAMICOM` / `SUPER FAMICOM` / `MEGA DRIVE` vs `NINTENDO NES` / `SUPER NES` / `SEGA GENESIS`), short tags (`FC`/`SFC`/`MD` vs `NES`/`SNES`/`GEN`), Keymap headers/callouts (`FC A`/`FC B`), Cartridge Info, Pause telemetry, and in-game Perf HUD across the entire OS.
+  - **Control Hub `SYSTEM` Footer (`chrono_os.c`)**: Replaced the git hash footer inside the `SYSTEM` card with `CHRONO OS 64M | blueflycn@gmail.com` (`198 px` wide, cleanly centered with zero truncation).
 - **2026-12-17 Real-Hardware Timing, Input & UI Polish**:
   - **Genesis & SNES True 60 FPS VBlank Timing Fix (`main_gen.c`, `main_snes.c`, `common.c`, `common.h`)**: Fixed a subtle 30 FPS even-frame lockstep bug where calling `lcd_swap()` *after* waiting for SAI DMA (locked by `gw_multisync` to `GW_LCD_RELOAD_LINE = 248`) missed the line-248 VBlank reload window, making `lcd_is_swap_pending()` permanently skip every odd frame and erase 30 Hz blinking sprites (such as Ray's armored-truck exit intro in Genesis *Contra - Hard Corps*). Moved `lcd_swap()` and `busy_cycles` capture *before* the SAI DMA wait, replaced redundant `common_emu_sound_sync(false)` with `common_emu_sound_sync_mark_dma()` when unmuted, and added a sub-millisecond reload-window guard (`cur_y >= 232 && cur_y < 248` -> `lcd_sleep_while_swap_pending()`) so both unmuted multisync and muted line-239 sync hold locked 60 FPS with accurate DVFS CPU metrics.
   - **Zero-Leak Launch / Resume Button Debounce (`common.h`, `common.c`, `rg_emulators.c`)**: Added `common_emu_input_reset_for_launch()` called in `emulator_start()` across all 5 emulators. Captures held launch buttons (e.g. `A`/`START` from Continue Playing, Library, or Drawer) and swallows them until cleanly released for 2 consecutive frames (~33 ms), eliminating accidental in-game `A` triggers on resume with 0 ms boot latency; also clears pre-pause input snapshot on return from `njemu_pause_menu()`.
@@ -33,7 +36,7 @@ The tip of `zelda-fc-cps1` inside `/home/star/work/game_watch/game-and-watch-ret
 - **Verification Status**:
   - ✅ Committed & pushed on `origin/zelda-fc-cps1` (clean working tree, `fceumm-go` submodule 100% clean).
   - ✅ Compiles cleanly with **0 warnings** using system `/usr/bin/arm-none-eabi-gcc` (14.1.0) for 64 MB Dual-Boot Bank 2.
-  - ✅ `make check-binary` passes: `[ OK ] SP=0x20020000 Reset=0x0811dfdd intflash=150952/262144 extflash=60930064/62914560`.
+  - ✅ `make check-binary` passes: `[ OK ] SP=0x20020000 Reset=0x0811e11d intflash=151320/262144 extflash=60930192/62914560`.
   - ✅ Host `Makefile.gen` + `Makefile.snes` regression suites + 1:1 PNG UI previews verified with zero collisions and 0 non-ASCII UI strings.
   - ✅ **Flashed & zero-diff verified (`0it`)** on the physical Zelda Game & Watch!
 
@@ -111,12 +114,12 @@ All CHRONO OS code & procedural art lives in **Bank 2 IntFlash** (`0 bytes` adde
 - **Super NES (5, all with `.cht`)**: `Contra III - The Alien Wars (USA)` (853K), `Final Fight 3 (USA)` (2.2M), `Gradius III (USA)` (471K), `Super Mario World (USA)` (411K), `Teenage Mutant Ninja Turtles IV - Turtles in Time (USA)` (902K). *(Stashed games live in `roms_64mb_stash/` — `linux/test_snes.c` automatically checks `roms_64mb_stash/snes/` fallback).*
 - **Sega Genesis (4, all with `.cht`)**: `Contra - Hard Corps (USA, Korea)` (1.6M), `Sonic The Hedgehog 2 (World)` (842K), `Streets of Rage 2 (USA)` (1.3M), `Thunder Force IV (Europe)` (851K).
 
-### Verified Memory & Flash Footprint (`make check-binary`, 2026-12-17)
+### Verified Memory & Flash Footprint (`make check-binary`, 2026-12-19)
 
 | Region | Used | Capacity | Free | Notes |
 | :--- | ---: | ---: | ---: | :--- |
-| **`flash` (Bank 2 IntFlash)** | **`150,952 B`** | `262,144 B` | **`111,192 B`** | Includes entire CHRONO OS (all logos, cartridges, Home, Library, Control Hub, Action Deck, Watch, Keymap, unified keycaps, single crisp `Sans` font) |
-| **`extflash` (OSPI @ +4 MB)** | **`60,930,064 B`** | `61,026,304 B` | **`96,240 B`** | Keep all UI assets in Bank 2 IntFlash! |
+| **`flash` (Bank 2 IntFlash)** | **`151,320 B`** | `262,144 B` | **`110,824 B`** | Includes entire CHRONO OS (all logos, cartridges, Home, Library, Control Hub, Action Deck, Watch, Keymap, unified keycaps, single crisp `Sans` font, Western/Asian console naming) |
+| **`extflash` (OSPI @ +4 MB)** | **`60,930,192 B`** | `61,026,304 B` | **`96,112 B`** | Keep all UI assets in Bank 2 IntFlash! |
 | **`saveflash`** | `1,884,160 B` | `1,884,160 B` | `0 B` | Unified per-game savestate slots |
 | **`dtcram` (0-wait DTCM)** | **`91,856 B`** | `131,072 B` | **`39,216 B`** | Shared with `dtcm_gen` (`23,296 / 40,960 B`) |
 | **`ram_uc` (LTDC FB x2)** | `307,200 B` | `307,200 B` | `0 B` | Two 320×240 RGB565 framebuffers |
